@@ -21,10 +21,12 @@ Waakr itself and already knows its address:
 curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_KEY=waakr_machine_... bash
 ```
 
-That script runs `install.sh` from this directory with `WAAKR_URL` set,
-so running `install.sh` straight from GitHub with `--url` does the same.
-The key belongs to that one server: Waakr files everything the agent
-sends under it.
+The key belongs to that server. Waakr sets `WAAKR_URL` and runs the installer
+pinned by the app. The current pin (`v1.11.0`) creates `pingpong-machine` paths.
+The installer in this directory uses the `waakr-machine` paths below for new
+installs, except when only `PINGPONG_DIST` points to a mirror. It keeps existing
+paths on updates. Use the same installer for each server. Running the pinned
+installer after a direct Waakr install can create a second cron job.
 
 **As root** (a Forge server) it installs for the whole machine:
 

@@ -61,27 +61,27 @@ trap '[ -z "$TEMPORARY" ] || rm -rf "$TEMPORARY"' EXIT
 # checksum and that it names its version within 30 seconds, as self-update
 # does.
 fetch_phar() {
-    local directory="$1" version artifact=waakr-machine
-    # Existing distribution mirrors may carry only the original file name.
-    if [ -z "${WAAKR_DIST:-}" ] && [ -n "${PINGPONG_DIST:-}" ]; then
-        artifact=pingpong-machine
-    fi
+    local directory="$1" version
     TEMPORARY="$(mktemp -d)"
-    download "$BASE/$artifact.phar" "$TEMPORARY/$artifact.phar"
-    download "$BASE/$artifact.phar.sha256" "$TEMPORARY/$artifact.phar.sha256"
-    (cd "$TEMPORARY" && sha256sum -c --quiet "$artifact.phar.sha256")
+    download "$BASE/$ARTIFACT.phar" "$TEMPORARY/$ARTIFACT.phar"
+    download "$BASE/$ARTIFACT.phar.sha256" "$TEMPORARY/$ARTIFACT.phar.sha256"
+    (cd "$TEMPORARY" && sha256sum -c --quiet "$ARTIFACT.phar.sha256")
     if ! command -v timeout >/dev/null; then
         echo "The installer needs timeout (coreutils) to try the machine agent before installing it." >&2
         exit 1
     fi
     # It has to end well within 30 seconds (a kill a second later if it
     # ignores the first signal) and name its version, as self-update asks.
-    if ! version="$(timeout --kill-after=1s 30s "$PHP" "$TEMPORARY/$artifact.phar" version 2>/dev/null)" \
+    if ! version="$(timeout --kill-after=1s 30s "$PHP" "$TEMPORARY/$ARTIFACT.phar" version 2>/dev/null)" \
         || ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         echo "The downloaded machine agent does not run with $PHP." >&2
         exit 1
     fi
-    install -m 0755 "$TEMPORARY/$artifact.phar" "$directory/$NAME.phar"
+    if [ "$NAME" = waakr-machine ] && ! "$PHP" -r 'exit(version_compare($argv[1], "1.13.0", ">=") ? 0 : 1);' "$version"; then
+        echo "This installation needs a machine agent that reads Waakr paths (1.13.0 or newer)." >&2
+        exit 1
+    fi
+    install -m 0755 "$TEMPORARY/$ARTIFACT.phar" "$directory/$NAME.phar"
     rm -rf "$TEMPORARY"
     TEMPORARY=""
 }
@@ -97,11 +97,19 @@ write_config() {
     ' "${2:-}" > "$1"
 }
 
+# Older mirrors may carry a binary that only reads PingPong paths.
+ARTIFACT=waakr-machine
+if [ -z "${WAAKR_DIST:-}" ] && [ -n "${PINGPONG_DIST:-}" ]; then
+    ARTIFACT=pingpong-machine
+fi
+
 # An update must keep the existing Unix identity, state and cron entry.
-NAME=waakr-machine
+NAME="$ARTIFACT"
 if [ "$(id -u)" -eq 0 ]; then
     if [ -f /etc/pingpong-machine/config.json ] || [ -f /etc/cron.d/pingpong-machine ]; then
         NAME=pingpong-machine
+    elif [ -f /etc/waakr-machine/config.json ] || [ -f /etc/cron.d/waakr-machine ]; then
+        NAME=waakr-machine
     fi
     LIBRARY=/usr/local/lib/$NAME
     CONFIG=/etc/$NAME
@@ -172,6 +180,8 @@ CRON
 else
     if [ -f "$HOME/.config/pingpong-machine/config.json" ]; then
         NAME=pingpong-machine
+    elif [ -f "$HOME/.config/waakr-machine/config.json" ]; then
+        NAME=waakr-machine
     fi
     LIBRARY="$HOME/.local/lib/$NAME"
     CONFIG="$HOME/.config/$NAME"
