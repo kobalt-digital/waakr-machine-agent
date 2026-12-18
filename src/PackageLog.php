@@ -7,7 +7,7 @@ use DateTimeZone;
 use Exception;
 
 /**
- * The Package changes dpkg logged since the last tick PingPong accepted,
+ * The Package changes dpkg logged since the last tick Waakr accepted,
  * read from where that tick left `/var/log/dpkg.log`: its inode and the
  * byte after the last line it sent. Only what changed a package's version
  * counts (install, upgrade, remove, purge, and an upgrade to an older

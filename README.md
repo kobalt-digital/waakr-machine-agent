@@ -1,6 +1,6 @@
-# PingPong machine agent
+# Waakr machine agent
 
-One small program per machine that tells PingPong how the machine itself is
+One small program per machine that tells Waakr how the machine itself is
 doing: its load, memory, CPU, disk and pending updates, and which Unix user
 runs the processes that keep it busy. It runs outside every Laravel app, from cron, as one PHP archive with
 nothing else to install: no Composer, no vendor directory. It needs PHP 8.2
@@ -13,42 +13,42 @@ task, which cannot run this).
 
 ## Installing
 
-On the server's page in PingPong, make its machine key: the page shows the
+On the server's page in Waakr, make its machine key: the page shows the
 line to run on that machine, with the key in it. The installer comes from
-PingPong itself and already knows its address:
+Waakr itself and already knows its address:
 
 ```bash
-curl -fsSL https://pingpong.kobaltdigital.nl/server/install.sh | sudo PINGPONG_KEY=pp_machine_... bash
+curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_KEY=waakr_machine_... bash
 ```
 
-That script runs `install.sh` from this directory with `PINGPONG_URL` set,
+That script runs `install.sh` from this directory with `WAAKR_URL` set,
 so running `install.sh` straight from GitHub with `--url` does the same.
-The key belongs to that one server: PingPong files everything the agent
+The key belongs to that one server: Waakr files everything the agent
 sends under it.
 
 **As root** (a Forge server) it installs for the whole machine:
 
 | What | Where |
 |---|---|
-| The phar (owned by `pingpong-machine`) | `/usr/local/lib/pingpong-machine/agent/pingpong-machine.phar` |
-| The config (key and URL, 0640) | `/etc/pingpong-machine/config.json` |
-| What it remembers between runs | `/var/lib/pingpong-machine` |
-| Cron | `/etc/cron.d/pingpong-machine`: `tick` every minute and `self-update` once a day, both as the system user `pingpong-machine`, never as root |
+| The phar (owned by `waakr-machine`) | `/usr/local/lib/waakr-machine/agent/waakr-machine.phar` |
+| The config (key and URL, 0640) | `/etc/waakr-machine/config.json` |
+| What it remembers between runs | `/var/lib/waakr-machine` |
+| Cron | `/etc/cron.d/waakr-machine`: `tick` every minute and `self-update` once a day, both as the system user `waakr-machine`, never as root |
 
-It runs as the unprivileged user `pingpong-machine`. Versions before 1.1.0
+It runs as the unprivileged user `waakr-machine`. Versions before 1.1.0
 also installed a copy of `du` that could read every file, to measure the
 sites. Running the installer again removes it.
 
 **Without root** (shared hosting) it installs for you alone, in
-`~/.local/lib/pingpong-machine`, `~/.config/pingpong-machine` and your crontab.
+`~/.local/lib/waakr-machine`, `~/.config/waakr-machine` and your crontab.
 It then sees only your own processes (when `/proc` hides the others). Every user of a shared host can install one
-with the server's key; PingPong keeps them apart by Unix user under that
+with the server's key; Waakr keeps them apart by Unix user under that
 server.
 
 Running the installer again replaces the key and the phar.
 
 For an existing system install, run the installer again as root with the
-same server key after updating Pingpong and releasing the new agent. This adds
+same server key after updating Waakr and releasing the new agent. This adds
 the journal collector and its cron entry. Nightly self-update only replaces
 the phar. On a system with `journalctl`, the collector exports recent kernel
 OOM kills and the agent reports them with its minute tick.
@@ -74,16 +74,16 @@ OOM kills and the agent reports them with its minute tick.
   there are any, the packages by name (`apt list --upgradable`, run again
   only when apt's lists or the installed packages changed);
 - the Package changes: every install, upgrade, downgrade, removal and purge
-  dpkg logged in `/var/log/dpkg.log` since the last tick PingPong accepted,
+  dpkg logged in `/var/log/dpkg.log` since the last tick Waakr accepted,
   with both versions, the time and who ran it (unattended upgrades or the
   user apt names in `/var/log/apt/history.log`), at most 200 a tick. It keeps how far
-  PingPong took them, so a tick that does not get through sends them again,
+  Waakr took them, so a tick that does not get through sends them again,
   and a rotated log loses no line. A first install starts at the end of the
   log;
 - the processes per Unix user: how many, the CPU seconds they used since the
   previous tick, their memory and swap, and their top 4 normalized process
   groups with per-process count, CPU seconds and RSS memory (plus any
-  `watch_users` and `watch_processes` PingPong asks for, up to 128 users and
+  `watch_users` and `watch_processes` Waakr asks for, up to 128 users and
   32 process groups per user). Kernel threads count as the user `kernel`.
 
 Command lines are only inspected locally to normalize `php-fpm: {pool}`,
@@ -102,12 +102,17 @@ minutes of disk and CPU, so 1.1.0 stopped doing it.
 ## Commands
 
 ```bash
-php pingpong-machine.phar tick         # read and send; cron runs this every minute
-php pingpong-machine.phar self-update  # replace the phar with the one of the newest release
-php pingpong-machine.phar version
+php waakr-machine.phar tick         # read and send; cron runs this every minute
+php waakr-machine.phar self-update  # replace the phar with the one of the newest release
+php waakr-machine.phar version
 ```
 
-`PINGPONG_MACHINE_CONFIG` points it at another config file.
+`WAAKR_MACHINE_CONFIG` points it at another config file.
+
+Existing installations keep their `pingpong-machine` paths, Unix user and
+cron entry. The installer and Agent still accept the original `PINGPONG_*`
+variables. When both names are set, the Waakr value takes precedence.
+Releases supply the same binary and a matching checksum under both names.
 
 ## Building and releasing
 

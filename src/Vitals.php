@@ -6,7 +6,7 @@ use KobaltDigital\PingPong\Host;
 
 /**
  * What the machine says about itself, read the way the Laravel agent reads
- * it so PingPong judges both the same: load, memory, CPU, pressure, the disks
+ * it so Waakr judges both the same: load, memory, CPU, pressure, the disks
  * and the host facts (uptime, a reboot it waits for, pending updates).
  *
  * Only the methods of `Host` that read a file or parse text are used here;
@@ -31,7 +31,7 @@ class Vitals
     public function __construct(
         private Host $host,
         private Runner $runner,
-        private string $oomJournal = '/etc/pingpong-machine/oom-kills.jsonl',
+        private string $oomJournal = '/etc/waakr-machine/oom-kills.jsonl',
         private string $mounts = '/proc/mounts',
         private string $bootIdFile = '/proc/sys/kernel/random/boot_id',
     ) {}

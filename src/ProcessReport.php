@@ -3,7 +3,7 @@
 namespace KobaltDigital\PingPong\Machine;
 
 /**
- * Turns the process table into what PingPong shows when a machine is busy:
+ * Turns the process table into what Waakr shows when a machine is busy:
  * per Unix user how many processes it runs, the CPU they used since the
  * previous tick, the memory and swap they hold and the normalized process
  * groups they run under with per-process CPU seconds and RSS memory.
@@ -14,7 +14,7 @@ namespace KobaltDigital\PingPong\Machine;
  * seen at all, so a burst of short lived commands is under counted.
  *
  * Only the users that matter are sent: the busiest by CPU, the largest by
- * memory and by swap, plus any watched users and processes PingPong asked
+ * memory and by swap, plus any watched users and processes Waakr asked
  * for, alongside the totals so the rest still adds up.
  */
 class ProcessReport

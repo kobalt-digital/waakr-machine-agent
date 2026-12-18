@@ -3,7 +3,7 @@
 namespace KobaltDigital\PingPong\Machine;
 
 /**
- * Posts JSON to PingPong with the machine key. With ext-curl when PHP has
+ * Posts JSON to Waakr with the machine key. With ext-curl when PHP has
  * it, otherwise through PHP's own HTTP stream, which every PHP has. A
  * redirect is not followed: it would carry the key to wherever it points.
  */
@@ -18,7 +18,7 @@ class Client
 
     /**
      * @param  array<string, mixed>  $payload
-     * @return array{status: int, body: array<array-key, mixed>}|null null when PingPong could not be reached
+     * @return array{status: int, body: array<array-key, mixed>}|null null when Waakr could not be reached
      */
     public function post(string $path, array $payload): ?array
     {

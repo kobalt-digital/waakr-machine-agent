@@ -5,29 +5,33 @@ namespace KobaltDigital\PingPong\Machine;
 use RuntimeException;
 
 /**
- * Where the machine agent finds PingPong and keeps what it remembers between
+ * Where the machine agent finds Waakr and keeps what it remembers between
  * two runs. `install.sh` writes one of two files:
  *
- * - `/etc/pingpong-machine/config.json` on a machine it installed as root,
- *   with the state in `/var/lib/pingpong-machine`;
- * - `~/.config/pingpong-machine/config.json` for one user on shared hosting,
- *   with the state in `~/.local/state/pingpong-machine`.
+ * - `/etc/waakr-machine/config.json` on a machine it installed as root,
+ *   with the state in `/var/lib/waakr-machine`;
+ * - `~/.config/waakr-machine/config.json` for one user on shared hosting,
+ *   with the state in `~/.local/state/waakr-machine`.
  *
- * `PINGPONG_MACHINE_CONFIG` names another file, for tests and odd setups.
+ * `WAAKR_MACHINE_CONFIG` names another file, for tests and odd setups.
  * Besides `url` and `key` the file may name `mode` (`system` or `user`,
  * which otherwise follows where the file is).
  */
 final class Config
 {
-    public const SYSTEM_FILE = '/etc/pingpong-machine/config.json';
+    public const SYSTEM_FILE = '/etc/waakr-machine/config.json';
 
-    public const SYSTEM_STATE = '/var/lib/pingpong-machine';
+    public const SYSTEM_STATE = '/var/lib/waakr-machine';
 
-    public const SYSTEM_LIBRARY = '/usr/local/lib/pingpong-machine';
+    public const SYSTEM_LIBRARY = '/usr/local/lib/waakr-machine';
 
-    public const USER_FILE = '.config/pingpong-machine/config.json';
+    public const USER_FILE = '.config/waakr-machine/config.json';
 
-    public const USER_STATE = '.local/state/pingpong-machine';
+    public const USER_STATE = '.local/state/waakr-machine';
+
+    private const LEGACY_SYSTEM_FILE = '/etc/pingpong-machine/config.json';
+
+    private const LEGACY_USER_FILE = '.config/pingpong-machine/config.json';
 
     public function __construct(
         public readonly string $url,
@@ -42,12 +46,18 @@ final class Config
         $contents = @file_get_contents($file);
 
         if ($contents === false) {
-            throw new RuntimeException("Cannot read {$file}. Run install.sh, or point PINGPONG_MACHINE_CONFIG at the config file.");
+            throw new RuntimeException("Cannot read {$file}. Run install.sh, or point WAAKR_MACHINE_CONFIG at the config file.");
         }
 
-        $system = self::isSystem($file);
+        $system = in_array($file, [self::SYSTEM_FILE, self::LEGACY_SYSTEM_FILE], true);
+        $state = match ($file) {
+            self::SYSTEM_FILE => self::SYSTEM_STATE,
+            self::LEGACY_SYSTEM_FILE => '/var/lib/pingpong-machine',
+            self::home().'/'.self::LEGACY_USER_FILE, getenv('PINGPONG_MACHINE_CONFIG') => self::home().'/.local/state/pingpong-machine',
+            default => self::home().'/'.self::USER_STATE,
+        };
 
-        return self::parse($contents, $system ? self::SYSTEM_STATE : self::home().'/'.self::USER_STATE, $system);
+        return self::parse($contents, $state, $system);
     }
 
     /**
@@ -83,22 +93,22 @@ final class Config
 
     public static function file(): string
     {
-        $override = getenv('PINGPONG_MACHINE_CONFIG');
+        $override = getenv('WAAKR_MACHINE_CONFIG') ?: getenv('PINGPONG_MACHINE_CONFIG');
 
         if (is_string($override) && $override !== '') {
             return $override;
         }
 
-        if (@is_file(self::SYSTEM_FILE)) {
-            return self::SYSTEM_FILE;
+        foreach ([self::SYSTEM_FILE, self::LEGACY_SYSTEM_FILE] as $systemFile) {
+            if (@is_file($systemFile)) {
+                return $systemFile;
+            }
         }
 
-        return self::home().'/'.self::USER_FILE;
-    }
+        $file = self::home().'/'.self::USER_FILE;
+        $legacy = self::home().'/'.self::LEGACY_USER_FILE;
 
-    private static function isSystem(string $file): bool
-    {
-        return $file === self::SYSTEM_FILE;
+        return ! is_file($file) && is_file($legacy) ? $legacy : $file;
     }
 
     public static function home(): string

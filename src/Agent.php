@@ -6,14 +6,14 @@ namespace KobaltDigital\PingPong\Machine;
  * One run of the machine agent, started by cron every minute.
  *
  * A tick reads the machine and its processes once and sends them to
- * PingPong. It never walks the files on a disk: how full a disk is comes
+ * Waakr. It never walks the files on a disk: how full a disk is comes
  * from the filesystem itself, which answers at once however many files it
  * holds.
  */
 class Agent
 {
     /** The release that ships it, without its `v`: publishing a release whose tag differs attaches no phar. */
-    public const VERSION = '1.12.2';
+    public const VERSION = '1.13.0';
 
     public const SCHEMA = 1;
 
@@ -31,7 +31,7 @@ class Agent
         private PackageLog $packageLog = new PackageLog,
     ) {}
 
-    /** Whether PingPong took the tick. */
+    /** Whether Waakr took the tick. */
     public function tick(?float $now = null): bool
     {
         $now ??= microtime(true);
@@ -86,7 +86,7 @@ class Agent
             $this->rememberWatchRules($response['body']);
         }
 
-        /* A batch PingPong did not take is read again next tick. One
+        /* A batch Waakr did not take is read again next tick. One
            without changes loses nothing when skipped, which is how the
            first tick keeps the end of the log it starts at. */
         if ($packageChanges !== null && ($sent || $packageChanges['changes'] === [])) {
@@ -100,9 +100,9 @@ class Agent
     }
 
     /**
-     * Keeps the users and processes PingPong asks this machine to report even
+     * Keeps the users and processes Waakr asks this machine to report even
      * when idle or stopped. Omitted fields reset the corresponding watch list
-     * to empty, matching PingPong omitting empty arrays and keeping older
+     * to empty, matching Waakr omitting empty arrays and keeping older
      * servers compatible.
      *
      * @param  array<array-key, mixed>  $body
@@ -171,9 +171,9 @@ class Agent
     }
 
     /**
-     * Keeps how long PingPong could not be reached and why, so the first
-     * tick that gets through can say so: PingPong then tells a machine that
-     * lost its network from one that was gone. A tick PingPong refused (a
+     * Keeps how long Waakr could not be reached and why, so the first
+     * tick that gets through can say so: Waakr then tells a machine that
+     * lost its network from one that was gone. A tick Waakr refused (a
      * revoked key, a payload it could not read) did reach it, so it is no
      * gap; a 5xx or a 429 is.
      *

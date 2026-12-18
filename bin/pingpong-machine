@@ -2,12 +2,12 @@
 <?php
 
 /*
- * The machine agent of PingPong: reads a machine's load, memory, disks and
- * processes, and sends them to PingPong.
+ * The machine agent of Waakr: reads a machine's load, memory, disks and
+ * processes, and sends them to Waakr.
  *
- *   pingpong-machine tick         read and send, from cron every minute
- *   pingpong-machine self-update  replace this phar with the newest one
- *   pingpong-machine version
+ *   waakr-machine tick         read and send, from cron every minute
+ *   waakr-machine self-update  replace this phar with the newest one
+ *   waakr-machine version
  */
 
 use KobaltDigital\PingPong\Host;
@@ -23,7 +23,7 @@ use KobaltDigital\PingPong\Machine\Users;
 use KobaltDigital\PingPong\Machine\Vitals;
 
 if (version_compare(PHP_VERSION, '8.2.0', '<')) {
-    fwrite(STDERR, "pingpong-machine needs PHP 8.2 or newer.\n");
+    fwrite(STDERR, "waakr-machine needs PHP 8.2 or newer.\n");
     exit(1);
 }
 
@@ -55,7 +55,7 @@ if ($command === 'self-update') {
 }
 
 if ($command !== 'tick') {
-    fwrite(STDERR, "Usage: pingpong-machine tick|self-update|version\n");
+    fwrite(STDERR, "Usage: waakr-machine tick|self-update|version\n");
     exit($command === 'help' ? 0 : 1);
 }
 
@@ -70,16 +70,16 @@ $runner = new Runner;
 $users = new Users;
 $agent = new Agent(
     $config,
-    new Client($config, 'pingpong-machine/'.Agent::VERSION),
+    new Client($config, 'waakr-machine/'.Agent::VERSION),
     new State($config->stateDirectory),
-    new Vitals(new Host, $runner),
+    new Vitals(new Host, $runner, dirname(Config::file()).'/oom-kills.jsonl'),
     new ProcessTable,
     new ProcessReport($users),
     $users,
 );
 
 if (! $agent->tick()) {
-    fwrite(STDERR, "PingPong did not take the tick.\n");
+    fwrite(STDERR, "Waakr did not take the tick.\n");
     exit(1);
 }
 

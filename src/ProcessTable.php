@@ -14,13 +14,13 @@ namespace KobaltDigital\PingPong\Machine;
  */
 class ProcessTable
 {
-    /** The kernel counts CPU time in ticks of 1/100 second on every Linux PingPong meets. */
+    /** The kernel counts CPU time in ticks of 1/100 second on every Linux Waakr meets. */
     public const TICKS_PER_SECOND = 100;
 
     /** The memory page Linux uses on x86 and most ARM machines. */
     public const PAGE_BYTES = 4096;
 
-    /** Maximum length of a normalized process name PingPong accepts. */
+    /** Maximum length of a normalized process name Waakr accepts. */
     public const MAX_NAME_LENGTH = 64;
 
     /** Set in the flags of a kernel thread (PF_KTHREAD). */
@@ -171,7 +171,7 @@ class ProcessTable
     }
 
     /**
-     * Preserves `php-fpm: {pool}` so PingPong can suggest which Monitor a Unix
+     * Preserves `php-fpm: {pool}` so Waakr can suggest which Monitor a Unix
      * user belongs to, and `php-fpm: master` for the master process. Nothing
      * else of the command line is kept.
      */

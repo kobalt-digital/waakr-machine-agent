@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
 #
-# Installs the machine agent of PingPong, or updates its key.
+# Installs the machine agent of Waakr, or updates its key.
 #
-#   curl -fsSL https://pingpong.example/server/install.sh | sudo PINGPONG_KEY=pp_machine_... bash
+#   curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_KEY=waakr_machine_... bash
 #
-# PingPong serves a short script that sets PINGPONG_URL and runs this one.
+# Waakr serves a short script that sets WAAKR_URL and runs this one.
 # Run straight from GitHub, pass --url and --key yourself.
 #
 # As root (a Forge server) it installs for the whole machine: a system user
-# pingpong-machine runs it from cron every minute. Without root (shared
+# waakr-machine runs it from cron every minute. Without root (shared
 # hosting) it installs for you alone, in your home directory and your
 # crontab.
 #
-# The key can also come from PINGPONG_KEY, so it stays out of your shell
+# The key can also come from WAAKR_KEY, so it stays out of your shell
 # history.
 
 set -euo pipefail
 
 # The phar of the newest release, never of a branch: what reaches a server
 # is what someone released.
-BASE="${PINGPONG_DIST:-https://github.com/kobalt-digital/pingpong-agent/releases/latest/download}"
-URL="${PINGPONG_URL:-}"
-KEY="${PINGPONG_KEY:-}"
-PHP="${PINGPONG_PHP:-}"
+BASE="${WAAKR_DIST:-${PINGPONG_DIST:-https://github.com/kobalt-digital/waakr-agent/releases/latest/download}}"
+URL="${WAAKR_URL:-${PINGPONG_URL:-}}"
+KEY="${WAAKR_KEY:-${PINGPONG_KEY:-}}"
+PHP="${WAAKR_PHP:-${PINGPONG_PHP:-}}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$URL" ] || [ -z "$KEY" ]; then
-    echo "Usage: install.sh --url https://pingpong.example --key pp_machine_..." >&2
+    echo "Usage: install.sh --url https://api.waakr.com --key waakr_machine_..." >&2
     exit 1
 fi
 
@@ -61,59 +61,68 @@ trap '[ -z "$TEMPORARY" ] || rm -rf "$TEMPORARY"' EXIT
 # checksum and that it names its version within 30 seconds, as self-update
 # does.
 fetch_phar() {
-    local directory="$1" version
+    local directory="$1" version artifact=waakr-machine
+    # Existing distribution mirrors may carry only the original file name.
+    if [ -z "${WAAKR_DIST:-}" ] && [ -n "${PINGPONG_DIST:-}" ]; then
+        artifact=pingpong-machine
+    fi
     TEMPORARY="$(mktemp -d)"
-    download "$BASE/pingpong-machine.phar" "$TEMPORARY/pingpong-machine.phar"
-    download "$BASE/pingpong-machine.phar.sha256" "$TEMPORARY/pingpong-machine.phar.sha256"
-    (cd "$TEMPORARY" && sha256sum -c --quiet pingpong-machine.phar.sha256)
+    download "$BASE/$artifact.phar" "$TEMPORARY/$artifact.phar"
+    download "$BASE/$artifact.phar.sha256" "$TEMPORARY/$artifact.phar.sha256"
+    (cd "$TEMPORARY" && sha256sum -c --quiet "$artifact.phar.sha256")
     if ! command -v timeout >/dev/null; then
         echo "The installer needs timeout (coreutils) to try the machine agent before installing it." >&2
         exit 1
     fi
     # It has to end well within 30 seconds (a kill a second later if it
     # ignores the first signal) and name its version, as self-update asks.
-    if ! version="$(timeout --kill-after=1s 30s "$PHP" "$TEMPORARY/pingpong-machine.phar" version 2>/dev/null)" \
+    if ! version="$(timeout --kill-after=1s 30s "$PHP" "$TEMPORARY/$artifact.phar" version 2>/dev/null)" \
         || ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         echo "The downloaded machine agent does not run with $PHP." >&2
         exit 1
     fi
-    install -m 0755 "$TEMPORARY/pingpong-machine.phar" "$directory/pingpong-machine.phar"
+    install -m 0755 "$TEMPORARY/$artifact.phar" "$directory/$NAME.phar"
     rm -rf "$TEMPORARY"
     TEMPORARY=""
 }
 
 # Writes the config as JSON, with PHP so the key needs no escaping by hand.
 write_config() {
-    PINGPONG_URL="$URL" PINGPONG_KEY="$KEY" "$PHP" -r '
+    WAAKR_URL="$URL" WAAKR_KEY="$KEY" "$PHP" -r '
         echo json_encode(array_filter([
-            "url" => getenv("PINGPONG_URL"),
-            "key" => getenv("PINGPONG_KEY"),
+            "url" => getenv("WAAKR_URL"),
+            "key" => getenv("WAAKR_KEY"),
             "state_dir" => $argv[1] !== "" ? $argv[1] : null,
         ]), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
     ' "${2:-}" > "$1"
 }
 
+# An update must keep the existing Unix identity, state and cron entry.
+NAME=waakr-machine
 if [ "$(id -u)" -eq 0 ]; then
-    LIBRARY=/usr/local/lib/pingpong-machine
-    CONFIG=/etc/pingpong-machine
-    STATE=/var/lib/pingpong-machine
+    if [ -f /etc/pingpong-machine/config.json ] || [ -f /etc/cron.d/pingpong-machine ]; then
+        NAME=pingpong-machine
+    fi
+    LIBRARY=/usr/local/lib/$NAME
+    CONFIG=/etc/$NAME
+    STATE=/var/lib/$NAME
 
-    id pingpong-machine >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$STATE" --shell /usr/sbin/nologin pingpong-machine
+    id "$NAME" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$STATE" --shell /usr/sbin/nologin "$NAME"
 
-    # The phar belongs to pingpong-machine, in a folder of its own, so the
+    # The phar belongs to the agent, in a folder of its own, so the
     # nightly self-update never runs as root: whatever it downloads runs with
     # no more rights than the agent has anyway.
     AGENT="$LIBRARY/agent"
     install -d -m 0755 "$LIBRARY"
-    install -d -m 0755 -o pingpong-machine -g pingpong-machine "$AGENT"
-    install -d -m 0750 -g pingpong-machine "$CONFIG"
-    install -d -m 0750 -o pingpong-machine -g pingpong-machine "$STATE"
+    install -d -m 0755 -o "$NAME" -g "$NAME" "$AGENT"
+    install -d -m 0750 -g "$NAME" "$CONFIG"
+    install -d -m 0750 -o "$NAME" -g "$NAME" "$STATE"
 
     fetch_phar "$AGENT"
-    chown pingpong-machine:pingpong-machine "$AGENT/pingpong-machine.phar"
+    chown "$NAME:$NAME" "$AGENT/$NAME.phar"
 
     write_config "$CONFIG/config.json"
-    chown root:pingpong-machine "$CONFIG/config.json"
+    chown "root:$NAME" "$CONFIG/config.json"
     chmod 0640 "$CONFIG/config.json"
 
     # Versions before 1.1.0 measured the sites with a copy of du that could
@@ -124,7 +133,7 @@ if [ "$(id -u)" -eq 0 ]; then
     if command -v journalctl >/dev/null; then
         # Keep the collector and its output in root-owned directories. The
         # self-updating agent can read only the filtered journal snapshot.
-        cat > "$LIBRARY/collect-oom-kills" <<'COLLECTOR'
+        sed "s/pingpong-machine/$NAME/g" > "$LIBRARY/collect-oom-kills" <<'COLLECTOR'
 #!/bin/sh
 set -eu
 export LC_ALL=C
@@ -150,19 +159,22 @@ COLLECTOR
     fi
 
     MINUTE=$((RANDOM % 60))
-    cat > /etc/cron.d/pingpong-machine <<CRON
-# The machine agent of PingPong: https://github.com/kobalt-digital/pingpong-agent
+    cat > /etc/cron.d/$NAME <<CRON
+# The machine agent of Waakr: https://github.com/kobalt-digital/waakr-agent
 $OOM_CRON
-* * * * * pingpong-machine $PHP $AGENT/pingpong-machine.phar tick >/dev/null 2>&1
-$MINUTE 4 * * * pingpong-machine $PHP $AGENT/pingpong-machine.phar self-update >/dev/null 2>&1
+* * * * * $NAME $PHP $AGENT/$NAME.phar tick >/dev/null 2>&1
+$MINUTE 4 * * * $NAME $PHP $AGENT/$NAME.phar self-update >/dev/null 2>&1
 CRON
-    chmod 0644 /etc/cron.d/pingpong-machine
+    chmod 0644 "/etc/cron.d/$NAME"
 
     echo "Installed for the whole machine. Sending the first tick..."
-    runuser -u pingpong-machine -- "$PHP" "$AGENT/pingpong-machine.phar" tick && echo "PingPong took it."
+    runuser -u "$NAME" -- "$PHP" "$AGENT/$NAME.phar" tick && echo "Waakr took it."
 else
-    LIBRARY="$HOME/.local/lib/pingpong-machine"
-    CONFIG="$HOME/.config/pingpong-machine"
+    if [ -f "$HOME/.config/pingpong-machine/config.json" ]; then
+        NAME=pingpong-machine
+    fi
+    LIBRARY="$HOME/.local/lib/$NAME"
+    CONFIG="$HOME/.config/$NAME"
 
     install -d -m 0700 "$LIBRARY" "$CONFIG"
 
@@ -171,11 +183,11 @@ else
     (umask 077 && write_config "$CONFIG/config.json")
 
     MINUTE=$((RANDOM % 60))
-    { crontab -l 2>/dev/null | grep -v 'pingpong-machine.phar' || true
-      echo "* * * * * $PHP $LIBRARY/pingpong-machine.phar tick >/dev/null 2>&1"
-      echo "$MINUTE 4 * * * $PHP $LIBRARY/pingpong-machine.phar self-update >/dev/null 2>&1"
+    { crontab -l 2>/dev/null | grep -Fv "$NAME.phar" || true
+      echo "* * * * * $PHP $LIBRARY/$NAME.phar tick >/dev/null 2>&1"
+      echo "$MINUTE 4 * * * $PHP $LIBRARY/$NAME.phar self-update >/dev/null 2>&1"
     } | crontab -
 
     echo "Installed for $(id -un). Sending the first tick..."
-    "$PHP" "$LIBRARY/pingpong-machine.phar" tick && echo "PingPong took it."
+    "$PHP" "$LIBRARY/$NAME.phar" tick && echo "Waakr took it."
 fi

@@ -16,7 +16,7 @@ namespace KobaltDigital\PingPong\Machine;
  */
 class Updater
 {
-    public const RELEASE_URL = 'https://github.com/kobalt-digital/pingpong-agent/releases/latest/download/pingpong-machine.phar';
+    public const RELEASE_URL = 'https://github.com/kobalt-digital/waakr-agent/releases/latest/download/waakr-machine.phar';
 
     public const TIMEOUT_SECONDS = 60;
 
@@ -53,7 +53,7 @@ class Updater
         /* Named as a phar, so PHP runs it as one for the check, and made
            new for this run alone: an update started by hand while cron's
            runs never writes over the one this run checked. */
-        $temporary = dirname($phar).'/pingpong-machine.'.bin2hex(random_bytes(6)).'.new.phar';
+        $temporary = dirname($phar).'/waakr-machine.'.bin2hex(random_bytes(6)).'.new.phar';
         $handle = @fopen($temporary, 'x');
 
         if ($handle === false) {
@@ -102,7 +102,7 @@ class Updater
 
     private function download(string $url): ?string
     {
-        $context = stream_context_create(['http' => ['timeout' => self::TIMEOUT_SECONDS, 'follow_location' => 1, 'header' => 'User-Agent: pingpong-machine/'.Agent::VERSION]]);
+        $context = stream_context_create(['http' => ['timeout' => self::TIMEOUT_SECONDS, 'follow_location' => 1, 'header' => 'User-Agent: waakr-machine/'.Agent::VERSION]]);
         $contents = @file_get_contents($url, false, $context);
 
         return $contents === false ? null : $contents;
