@@ -21,8 +21,15 @@ from `api.waakr.com` and set the production measurement address with
 curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_URL=https://ping.waakr.com WAAKR_KEY=waakr_machine_... bash
 ```
 
-The agent appends `/api/machine/tick` to the base URL. Keep the same URL
-when reinstalling. For a test or custom installation, supply its own base URL.
+The agent appends `/api/machine/tick` to the base URL. Always supply the
+intended URL when using the hosted installer for a test or custom instance.
+
+When you run [install.sh](install.sh) directly, a new installation only
+needs `WAAKR_KEY`. It defaults to `https://ping.waakr.com`. An explicit
+`--url` takes precedence over `WAAKR_URL`, then `PINGPONG_URL`. On a
+reinstall without any of these, the script keeps the existing URL, mode
+and state directory. A missing URL in an existing configuration requires
+an explicit destination.
 
 To change only the destination, set `url` to `https://ping.waakr.com` in
 the active config file. The next cron run reads it. Leave the key, state
@@ -128,13 +135,16 @@ Releases supply the same binary and a matching checksum under both names.
 
 ## Building and releasing
 
-The phar in `dist/` is rebuilt and committed with every change to the agent:
+Rebuild and commit `dist/waakr-machine.phar` and its checksum whenever the
+agent or the shared `Host` class changes.
 
 ```bash
 php -d phar.readonly=0 machine/build.php
 ```
 
-A test fails while the committed phar does not hold the current code.
+Tests compare the archive with the source files and start it under both
+release names. The release workflow also publishes `pingpong-machine.phar`
+and a checksum that names that file so older installers can verify it.
 
 Servers never take it from a branch. Publishing a GitHub release attaches the
 phar and its checksum of the tagged commit to it
