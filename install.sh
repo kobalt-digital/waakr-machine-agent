@@ -2,7 +2,7 @@
 #
 # Installs the machine agent of Waakr, or updates its key.
 #
-#   curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_KEY=waakr_machine_... bash
+#   curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_URL=https://ping.waakr.com WAAKR_KEY=waakr_machine_... bash
 #
 # Waakr serves a short script that sets WAAKR_URL and runs this one.
 # Run straight from GitHub, pass --url and --key yourself.
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$URL" ] || [ -z "$KEY" ]; then
-    echo "Usage: install.sh --url https://api.waakr.com --key waakr_machine_..." >&2
+    echo "Usage: install.sh --url https://ping.waakr.com --key waakr_machine_..." >&2
     exit 1
 fi
 

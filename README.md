@@ -13,16 +13,26 @@ task, which cannot run this).
 
 ## Installing
 
-On the server's page in Waakr, make its machine key: the page shows the
-line to run on that machine, with the key in it. The installer comes from
-Waakr itself and already knows its address:
+Create a machine key on the server's page in Waakr. Download the installer
+from `api.waakr.com` and set the production measurement address with
+`WAAKR_URL`.
 
 ```bash
-curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_KEY=waakr_machine_... bash
+curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_URL=https://ping.waakr.com WAAKR_KEY=waakr_machine_... bash
 ```
 
-The key belongs to that server. Waakr sets `WAAKR_URL` and runs the installer
-pinned by the app. The current pin (`v1.11.0`) creates `pingpong-machine` paths.
+The agent appends `/api/machine/tick` to the base URL. Keep the same URL
+when reinstalling. For a test or custom installation, supply its own base URL.
+
+To change only the destination, set `url` to `https://ping.waakr.com` in
+the active config file. The next cron run reads it. Leave the key, state
+and cron entries in place.
+
+The installer pinned by Waakr (`v1.11.0`) writes
+`/etc/pingpong-machine/config.json` for system installs and
+`~/.config/pingpong-machine/config.json` for user installs. Check the
+cron entry for a config path override before editing either file.
+
 The installer in this directory uses the `waakr-machine` paths below for new
 installs, except when only `PINGPONG_DIST` points to a mirror. It keeps existing
 paths on updates. Use the same installer for each server. Running the pinned
