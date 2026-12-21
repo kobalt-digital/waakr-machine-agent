@@ -5,7 +5,7 @@
 #   curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_URL=https://ping.waakr.com WAAKR_KEY=waakr_machine_... bash
 #
 # Waakr serves a short script that sets WAAKR_URL and runs this one.
-# Run straight from GitHub, pass --url and --key yourself.
+# Run directly, pass --key and use --url only to override the destination.
 #
 # As root (a Forge server) it installs for the whole machine: a system user
 # waakr-machine runs it from cron every minute. Without root (shared
@@ -26,15 +26,15 @@ PHP="${WAAKR_PHP:-${PINGPONG_PHP:-}}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --url) URL="$2"; shift 2 ;;
+        --url) URL="${2:?--url needs a destination}"; shift 2 ;;
         --key) KEY="$2"; shift 2 ;;
         --php) PHP="$2"; shift 2 ;;
         *) echo "Unknown option $1" >&2; exit 1 ;;
     esac
 done
 
-if [ -z "$URL" ] || [ -z "$KEY" ]; then
-    echo "Usage: install.sh --url https://ping.waakr.com --key waakr_machine_..." >&2
+if [ -z "$KEY" ]; then
+    echo "Usage: install.sh --key waakr_machine_... [--url https://ping.waakr.com]" >&2
     exit 1
 fi
 
@@ -86,15 +86,32 @@ fetch_phar() {
     TEMPORARY=""
 }
 
-# Writes the config as JSON, with PHP so the key needs no escaping by hand.
-write_config() {
+# Resolve the destination before replacing the binary. Only a fresh install
+# gets a production default. Key rotation must preserve a custom destination.
+prepare_config() {
     WAAKR_URL="$URL" WAAKR_KEY="$KEY" "$PHP" -r '
-        echo json_encode(array_filter([
-            "url" => getenv("WAAKR_URL"),
-            "key" => getenv("WAAKR_KEY"),
-            "state_dir" => $argv[1] !== "" ? $argv[1] : null,
-        ]), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
-    ' "${2:-}" > "$1"
+        $path = $argv[1];
+        $config = (file_exists($path) || is_link($path))
+            ? json_decode((string) file_get_contents($path))
+            : (object) ["url" => "https://ping.waakr.com"];
+
+        if (!is_object($config)) {
+            fwrite(STDERR, "Cannot read the existing machine configuration.\n");
+            exit(1);
+        }
+
+        if (getenv("WAAKR_URL") !== "") {
+            $config->url = getenv("WAAKR_URL");
+        }
+
+        if (!is_string($config->url ?? null) || trim($config->url) === "") {
+            fwrite(STDERR, "The existing configuration needs a destination. Pass --url.\n");
+            exit(1);
+        }
+
+        $config->key = getenv("WAAKR_KEY");
+        echo json_encode($config, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    ' "$1"
 }
 
 # Older mirrors may carry a binary that only reads PingPong paths.
@@ -114,6 +131,7 @@ if [ "$(id -u)" -eq 0 ]; then
     LIBRARY=/usr/local/lib/$NAME
     CONFIG=/etc/$NAME
     STATE=/var/lib/$NAME
+    CONFIG_JSON="$(prepare_config "$CONFIG/config.json")"
 
     id "$NAME" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$STATE" --shell /usr/sbin/nologin "$NAME"
 
@@ -129,7 +147,7 @@ if [ "$(id -u)" -eq 0 ]; then
     fetch_phar "$AGENT"
     chown "$NAME:$NAME" "$AGENT/$NAME.phar"
 
-    write_config "$CONFIG/config.json"
+    (umask 077 && printf '%s\n' "$CONFIG_JSON" > "$CONFIG/config.json")
     chown "root:$NAME" "$CONFIG/config.json"
     chmod 0640 "$CONFIG/config.json"
 
@@ -141,12 +159,12 @@ if [ "$(id -u)" -eq 0 ]; then
     if command -v journalctl >/dev/null; then
         # Keep the collector and its output in root-owned directories. The
         # self-updating agent can read only the filtered journal snapshot.
-        sed "s/pingpong-machine/$NAME/g" > "$LIBRARY/collect-oom-kills" <<'COLLECTOR'
+        sed "s/waakr-machine/$NAME/g" > "$LIBRARY/collect-oom-kills" <<'COLLECTOR'
 #!/bin/sh
 set -eu
 export LC_ALL=C
 umask 077
-snapshot="$(mktemp /etc/pingpong-machine/oom-kills.XXXXXX)"
+snapshot="$(mktemp /etc/waakr-machine/oom-kills.XXXXXX)"
 diagnostics="$snapshot.stderr"
 trap 'rm -f "$snapshot" "$diagnostics"' EXIT
 status=0
@@ -157,9 +175,9 @@ if [ "$status" -ne 0 ] && { [ "$status" -ne 1 ] || [ -s "$diagnostics" ]; }; the
     cat "$diagnostics" >&2
     exit "$status"
 fi
-chgrp pingpong-machine "$snapshot"
+chgrp waakr-machine "$snapshot"
 chmod 0640 "$snapshot"
-mv -f "$snapshot" /etc/pingpong-machine/oom-kills.jsonl
+mv -f "$snapshot" /etc/waakr-machine/oom-kills.jsonl
 COLLECTOR
         chmod 0750 "$LIBRARY/collect-oom-kills"
         OOM_CRON="* * * * * root $LIBRARY/collect-oom-kills >/dev/null 2>&1"
@@ -185,12 +203,13 @@ else
     fi
     LIBRARY="$HOME/.local/lib/$NAME"
     CONFIG="$HOME/.config/$NAME"
+    CONFIG_JSON="$(prepare_config "$CONFIG/config.json")"
 
     install -d -m 0700 "$LIBRARY" "$CONFIG"
 
     fetch_phar "$LIBRARY"
 
-    (umask 077 && write_config "$CONFIG/config.json")
+    (umask 077 && printf '%s\n' "$CONFIG_JSON" > "$CONFIG/config.json")
 
     MINUTE=$((RANDOM % 60))
     { crontab -l 2>/dev/null | grep -Fv "$NAME.phar" || true
