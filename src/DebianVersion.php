@@ -1,6 +1,6 @@
 <?php
 
-namespace KobaltDigital\PingPong\Machine;
+namespace KobaltDigital\Waakr\Machine;
 
 /**
  * Orders Debian package versions the way `dpkg --compare-versions` does:

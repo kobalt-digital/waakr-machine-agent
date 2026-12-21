@@ -1,6 +1,6 @@
 <?php
 
-namespace KobaltDigital\PingPong\Machine;
+namespace KobaltDigital\Waakr\Machine;
 
 /**
  * One run of the machine agent, started by cron every minute.

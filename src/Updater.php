@@ -1,6 +1,6 @@
 <?php
 
-namespace KobaltDigital\PingPong\Machine;
+namespace KobaltDigital\Waakr\Machine;
 
 /**
  * Replaces the running phar with the one attached to the newest release of

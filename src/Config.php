@@ -1,6 +1,6 @@
 <?php
 
-namespace KobaltDigital\PingPong\Machine;
+namespace KobaltDigital\Waakr\Machine;
 
 use RuntimeException;
 

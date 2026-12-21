@@ -1,8 +1,8 @@
 <?php
 
-namespace KobaltDigital\PingPong\Machine;
+namespace KobaltDigital\Waakr\Machine;
 
-use KobaltDigital\PingPong\Host;
+use KobaltDigital\Waakr\Host;
 
 /**
  * What the machine says about itself, read the way the Laravel agent reads
