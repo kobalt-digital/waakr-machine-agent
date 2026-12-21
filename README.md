@@ -1,5 +1,10 @@
 # Waakr machine agent
 
+The [Go service and migration guide](go/README.md) covers the staged
+replacement, signed updates, live graphs and recovery. The commands below
+describe the current PHP installation until the signed installer is enabled
+in Waakr. Use the same installer generation for a reinstall.
+
 One small program per machine that tells Waakr how the machine itself is
 doing: its load, memory, CPU, disk and pending updates, and which Unix user
 runs the processes that keep it busy. It runs outside every Laravel app, from cron, as one PHP archive with
