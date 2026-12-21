@@ -1,0 +1,144 @@
+{
+    "schema": 1,
+    "version": "1.13.0-go.test",
+    "server": "contract-node",
+    "machine_id": "f0e1d2c3b4a5968778695a4b3c2d1e0f",
+    "os_name": "Debian GNU/Linux",
+    "kernel": "6.8.0",
+    "cores": 4,
+    "unix_user": "pingpong-machine",
+    "mode": "system",
+    "sent_at": "2026-12-21T10:12:00Z",
+    "signals": {
+        "load": {
+            "1m": 1.4,
+            "5m": 0.8,
+            "15m": 0.42
+        },
+        "memory": {
+            "total_bytes": 8589934592,
+            "available_bytes": 6442450944,
+            "swap_used_bytes": 4096,
+            "swap_in_pages": 1,
+            "swap_out_pages": 2,
+            "oom_kills": 1
+        },
+        "cpu": {
+            "user": 120,
+            "nice": 1,
+            "system": 34,
+            "idle": 780,
+            "iowait": 2,
+            "irq": 3,
+            "softirq": 4,
+            "steal": 0
+        },
+        "pressure": {
+            "cpu_some": 0.02,
+            "memory_some": 0,
+            "memory_full": 0,
+            "io_some": 0.1,
+            "io_full": 0
+        },
+        "disk": {
+            "free_bytes": 900000000,
+            "total_bytes": 2000000000,
+            "inodes_total": 3000,
+            "inodes_free": 2800
+        },
+        "disks": [
+            {
+                "free_bytes": 900000000,
+                "total_bytes": 2000000000,
+                "inodes_total": 3000,
+                "inodes_free": 2800,
+                "mount": "/",
+                "type": "ext4"
+            }
+        ]
+    },
+    "host": {
+        "uptime_seconds": 3600,
+        "boot_id": "b5120eaf-b3ad-420a-a60d-8be3c7d68c92",
+        "reboot_required": true,
+        "reboot_packages": [
+            "linux-image"
+        ],
+        "updates_pending": 1,
+        "updates_security": 1,
+        "update_packages": [
+            {
+                "name": "php-cli",
+                "version": "8.5.2",
+                "security": true
+            }
+        ],
+        "package_changes": [
+            {
+                "at": "2026-12-21T11:11:07+01:00",
+                "action": "upgrade",
+                "package": "nginx",
+                "from": "1.26",
+                "to": "1.28",
+                "by": "unattended-upgrade"
+            }
+        ]
+    },
+    "processes": {
+        "interval_seconds": 60,
+        "process_count": 2,
+        "cpu_seconds_total": 3.15,
+        "scope": "machine",
+        "users": [
+            {
+                "user": "shop",
+                "processes": 2,
+                "cpu_seconds": 3.15,
+                "rss_bytes": 65536,
+                "swap_bytes": 0,
+                "names": [
+                    {
+                        "name": "php-fpm: shop",
+                        "count": 2,
+                        "cpu_seconds": 3.15,
+                        "rss_bytes": 65536
+                    }
+                ]
+            }
+        ]
+    },
+    "oom_kill_events": [
+        {
+            "at": 1797847896000000,
+            "pid": 457,
+            "process": "redis-server",
+            "scope": "host",
+            "uid": 501,
+            "rss_bytes": 102400
+        }
+    ],
+    "connectivity": null,
+    "unix_users": [
+        "root",
+        "shop"
+    ],
+    "tick_id": 29964132,
+    "agent_runtime": "go",
+    "live_capable": true,
+    "machine_summary": {
+        "cpu_bp": {
+            "count": 60,
+            "min": 100,
+            "max": 1000,
+            "avg": 220,
+            "peak_at": 1797847870000
+        },
+        "ram": {
+            "count": 59,
+            "min": 2048,
+            "max": 6144,
+            "avg": 4096,
+            "peak_at": 1797847878000
+        }
+    }
+}
