@@ -17,6 +17,12 @@
 
 set -euo pipefail
 
+# Plain `su` keeps the PATH of the regular account, without the folders that
+# hold useradd and runuser.
+if [ "$(id -u)" -eq 0 ]; then
+    PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+fi
+
 # The phar of the newest release, never of a branch: what reaches a server
 # is what someone released.
 BASE="${WAAKR_DIST:-${PINGPONG_DIST:-https://github.com/kobalt-digital/waakr-agent/releases/latest/download}}"

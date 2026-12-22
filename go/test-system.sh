@@ -53,11 +53,15 @@ cp -p "$cron" /tmp/original
 cp -p "$conf" /tmp/config
 cp -p "/var/lib/$name/state.json" /tmp/state
 export WAAKR_DIST=https://fixture.example
-bash /install.sh --check
+# Plain `su` keeps the PATH of the regular account, without the sbin folders.
+run_install() {
+    PATH=/usr/local/bin:/usr/bin:/bin bash /install.sh "$@"
+}
+run_install --check
 now="$(date +%s)"
 if [ "$((now % 60))" -ge 35 ]; then sleep "$((61 - now % 60))"; fi
-bash /install.sh --migrate-go --confirmed-slot "$(( $(date +%s) / 60 ))" --service
-bash /install.sh
+run_install --migrate-go --confirmed-slot "$(( $(date +%s) / 60 ))" --service
+run_install
 cmp "$conf" /tmp/config
 cmp "/var/lib/$name/state.before-go.json" /tmp/state
 test "$(stat -c '%U:%G:%a' "$conf")" = "root:$name:640"
@@ -68,7 +72,7 @@ grep -Fxq "User=$name" "/etc/systemd/system/$name.service"
 grep -q 'existing collector' "/usr/local/lib/$name/collect-oom-kills"
 if grep -q ' tick ' "$cron"; then exit 1; fi
 runuser -u "$name" -- "/usr/local/lib/$name/go/waakr-machine" doctor
-bash /install.sh --restore-php --confirmed-slot "$(( $(date +%s) / 60 ))"
+run_install --restore-php --confirmed-slot "$(( $(date +%s) / 60 ))"
 cmp "$cron" /tmp/original
 test ! -f /run/mock-service
 printf 'System account, legacy paths, state, OOM export, scheduler and recovery passed.\n'
