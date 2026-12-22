@@ -22,25 +22,27 @@ type liveMessage struct {
 	Last   bool    `json:"last,omitempty"`
 }
 
-// A ticket may only go to this installation's own socket or to the
-// canonical ping host for the same Waakr environment. Never move ingest.
-func socketURL(base, advertised string) (string, error) {
-	const path = "/live/v1/machine"
-	local := strings.Replace(base, "http", "ws", 1) + path
-	if advertised == "" || advertised == local {
-		return local, nil
-	}
+// liveBase is where an installation asks for tickets and opens its socket.
+// Waakr serves live readings on a host of their own, so its ping host can
+// move without them. The key only goes to these fixed addresses or to the
+// address the installation already reports to.
+func liveBase(base string) string {
 	switch base {
-	case "https://api.waakr.com", "https://pingpong.kobaltdigital.nl":
-		if advertised == "wss://ping.waakr.com"+path {
-			return advertised, nil
-		}
+	case "https://ping.waakr.com", "https://api.waakr.com", "https://pingpong.kobaltdigital.nl":
+		return "https://live.waakr.com"
 	case "https://api.acc.waakr.com":
-		if advertised == "wss://ping.acc.waakr.com"+path {
-			return advertised, nil
-		}
+		return "https://ping.acc.waakr.com"
 	}
-	return "", errors.New("untrusted live address")
+	return base
+}
+
+// A ticket may only go to the socket of the host that issued it.
+func socketURL(live, advertised string) (string, error) {
+	local := strings.Replace(live, "http", "ws", 1) + "/live/v1/machine"
+	if advertised != "" && advertised != local {
+		return "", errors.New("untrusted live address")
+	}
+	return local, nil
 }
 
 func (r *Runner) ticket(ctx context.Context, c Config) (string, string, error) {
@@ -49,6 +51,7 @@ func (r *Runner) ticket(ctx context.Context, c Config) (string, string, error) {
 		Ticket string `json:"ticket"`
 		URL    string `json:"url"`
 	}
+	c.URL = liveBase(c.URL)
 	status, reason := r.post(ctx, c, "/api/machine/live-sessions", body, &result)
 	if status != http.StatusOK || reason != "" || len(result.Ticket) != 64 {
 		return "", "", errors.New("live ticket unavailable")
