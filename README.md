@@ -53,14 +53,19 @@ Check the cron entry for a config path override before editing either file.
 | The config (key and URL, 0640) | `/etc/waakr-machine/config.json` |
 | What it remembers between runs | `/var/lib/waakr-machine` |
 | Cron | `/etc/cron.d/waakr-machine`: `tick` every minute and `self-update` once a day, both as the system user `waakr-machine` |
-| The OOM collector (owned by root, only where `journalctl` exists) | `/usr/local/lib/waakr-machine/collect-oom-kills`, every minute as root from the same cron file |
-| What the collector found | `/etc/waakr-machine/oom-kills.jsonl` |
+| The OOM collector (owned by root, only on a system with a systemd journal) | `/usr/local/lib/waakr-machine/collect-oom-kills`, every minute as `waakr-machine-journal` from the same cron file |
+| What the collector found | `/var/lib/waakr-machine-journal`, linked from `/etc/waakr-machine/oom-kills.jsonl` |
 
-The agent and its updates run as the unprivileged user `waakr-machine`. The
-OOM collector is the one part that runs as root, because the agent's own user
-may not read the kernel journal. It is a short shell script that copies the
-kernel's lines about killed processes of the last 24 hours to a file the
-agent can read. It opens no connection, and an update never changes it.
+Only the installer needs root. After it, nothing of the agent runs as root.
+The agent and its updates run as the system user `waakr-machine`. It has no
+special rights: it can read only what every account on the machine can read.
+
+The kernel writes to the system journal which processes it killed for lack of
+memory. A second system user, `waakr-machine-journal`, may read that journal
+through the group `systemd-journal`. It runs one short shell script, the OOM
+collector, which copies only the lines about killed processes of the last 24
+hours to a file the agent can read. The script opens no connection, the agent
+cannot change it, and that user cannot read the machine key.
 
 Versions before 1.1.0 also installed a copy of `du` that could read every
 file, to measure the sites. Running the installer again removes it.
@@ -75,7 +80,8 @@ Running the installer again replaces the key and the phar.
 
 For an existing system install, run the installer again as root with the
 same server key after updating Waakr and releasing the new agent. This adds
-the journal collector and its cron entry. Nightly self-update only replaces
+the journal collector and its cron entry, and moves a collector that still
+runs as root to its own user. Nightly self-update only replaces
 the phar. On a system with `journalctl`, the collector exports recent kernel
 OOM kills and the agent reports them with its minute tick.
 
@@ -110,15 +116,14 @@ OOM kills and the agent reports them with its minute tick.
   and id of the process, its user id and its memory (`oom_kill_events`,
   without root always empty);
 - how long earlier ticks did not get through and why (`connectivity`);
-- once an hour, the name of every account in `/etc/passwd` (`unix_users`,
-  only when installed as root), so Waakr can tie a site to the account it
-  runs as. Only the names: no user ids, home directories, shells or
-  passwords;
 - the processes per Unix user: how many, the CPU seconds they used since the
   previous tick, their memory and swap, and their top 4 normalized process
   groups with per-process count, CPU seconds and RSS memory (plus any
   `watch_users` and `watch_processes` Waakr asks for, up to 128 users and
   32 process groups per user). Kernel threads count as the user `kernel`.
+  Only the users that use the most, and those chosen in Waakr or tied to a
+  site there, are named: at most 14 a tick plus the chosen ones. There is no
+  list of the accounts on the machine.
 
 Every key is described in [docs/payloads.md](../docs/payloads.md#machine-tick).
 
@@ -162,7 +167,7 @@ sudo bash install.sh --uninstall
 ```
 
 It stops the agent, then deletes its cron jobs, its service, the program, the
-configuration with the key, the state and the system user `waakr-machine`. It
+configuration with the key, the state and both system users. It
 prints each folder it deletes. Other lines in the same crontab stay. If you
 keep the configuration or the state in a folder of your own, it names that
 folder and leaves it in place.

@@ -393,6 +393,8 @@ if [ -n "${WAAKR_TEST_SYSTEM_IMAGE:-}" ]; then
         "$WAAKR_TEST_SYSTEM_IMAGE" /test-system.sh
 fi
 
+if [ -n "${WAAKR_TEST_JOURNAL:-}" ]; then sudo CI=true bash "$PWD/test-journal.sh" "$work"; fi
+
 area=corrupt
 legacy_fixture
 printf 'changed' >> "$work/release/waakr-machine.manifest"

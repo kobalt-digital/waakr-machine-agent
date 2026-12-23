@@ -28,7 +28,13 @@ set -eu
 while [ "$#" -gt 3 ]; do shift; done
 cp "/fixture/${1##*/}" "$3"
 STUB
-chmod 0755 /usr/local/bin/{curl,systemctl}
+cat > /usr/local/bin/journalctl <<'STUB'
+#!/usr/bin/env bash
+[[ " $(id -Gn) " == *" systemd-journal "* ]] || exit 1
+echo '{"MESSAGE":"Out of memory: Killed process 12 (node) read by '"$(id -un)"'"}'
+STUB
+chmod 0755 /usr/local/bin/{curl,systemctl,journalctl}
+groupadd --system systemd-journal
 name=pingpong-machine
 useradd --system --no-create-home --home-dir "/var/lib/$name" --shell /usr/sbin/nologin "$name"
 install -d -m 0750 -o "$name" -g "$name" "/var/lib/$name" "/usr/local/lib/$name/agent"
@@ -66,14 +72,21 @@ cmp "$conf" /tmp/config
 cmp "/var/lib/$name/state.before-go.json" /tmp/state
 test "$(stat -c '%U:%G:%a' "$conf")" = "root:$name:640"
 test "$(stat -c '%U:%G:%a' "/var/lib/$name/state.json")" = "$name:$name:640"
-test "$(grep -c 'collect-oom-kills' "$cron")" = 1
+# The collector no longer runs as root, and neither account can do more.
+collector="* * * * * $name-journal /usr/local/lib/$name/collect-oom-kills >/dev/null 2>&1"
+test "$(grep 'collect-oom-kills' "$cron")" = "$collector"
+if grep -Eq '^[^#]* root ' "$cron"; then exit 1; fi
+runuser -u "$name" -- grep -Fq "read by $name-journal" "/etc/$name/oom-kills.jsonl"
+if runuser -u "$name" -- journalctl; then exit 1; fi
+if runuser -u "$name-journal" -- cat "$conf" 2>/dev/null; then exit 1; fi
+if runuser -u "$name-journal" -- test -w "/usr/local/lib/$name/collect-oom-kills"; then exit 1; fi
 test "$(grep -c ' self-update ' "$cron")" = 1
 grep -Fxq "User=$name" "/etc/systemd/system/$name.service"
-grep -q 'existing collector' "/usr/local/lib/$name/collect-oom-kills"
 if grep -q ' tick ' "$cron"; then exit 1; fi
 runuser -u "$name" -- "/usr/local/lib/$name/go/waakr-machine" doctor
 run_install --restore-php --confirmed-slot "$(( $(date +%s) / 60 ))"
-cmp "$cron" /tmp/original
+diff <(grep -v collect-oom-kills "$cron") <(grep -v collect-oom-kills /tmp/original)
+grep -Fxq "$collector" "$cron"
 test ! -f /run/mock-service
 
 # Another job in our cron file belongs to the operator and stays.
@@ -81,10 +94,10 @@ echo '0 3 * * * root /usr/local/bin/backup' >> "$cron"
 run_install --migrate-go --confirmed-slot "$(( $(date +%s) / 60 ))" --service
 run_install --uninstall
 test "$(grep -v '^ *$' "$cron")" = '0 3 * * * root /usr/local/bin/backup'
-for path in "/usr/local/lib/$name" "/etc/$name" "/var/lib/$name" "/etc/systemd/system/$name.service" /run/mock-service; do
+for path in "/usr/local/lib/$name" "/etc/$name" "/var/lib/$name" "/var/lib/$name-journal" "/etc/systemd/system/$name.service" /run/mock-service; do
     test ! -e "$path"
 done
-if id "$name" 2>/dev/null; then exit 1; fi
+if id "$name" 2>/dev/null || id "$name-journal" 2>/dev/null; then exit 1; fi
 rm "$cron"
 
 # A fresh installation leaves nothing behind at all.

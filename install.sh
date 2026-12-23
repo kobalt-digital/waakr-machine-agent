@@ -8,9 +8,9 @@
 # Run directly, pass --key and use --url only to override the destination.
 #
 # As root (a Forge server) it installs for the whole machine: a system user
-# waakr-machine runs it from cron every minute. Without root (shared
-# hosting) it installs for you alone, in your home directory and your
-# crontab.
+# waakr-machine runs it from cron every minute. Nothing runs as root after
+# this script ends. Without root (shared hosting) it installs for you alone,
+# in your home directory and your crontab.
 #
 # The key can also come from WAAKR_KEY, so it stays out of your shell
 # history.
@@ -53,17 +53,24 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# The kernel's list of killed processes is in the system journal, which the
+# agent may not read. A second account may, and does nothing else: it runs
+# only this script, which the agent cannot change. The agent gets the few
+# matching lines, never the journal.
 install_oom() {
     OOM_CRON=""
-    if command -v journalctl >/dev/null; then
-        # Keep the collector and its output in root-owned directories. The
-        # self-updating agent can read only the filtered journal snapshot.
-        sed "s/waakr-machine/$NAME/g" > "$LIBRARY/collect-oom-kills" <<'COLLECTOR'
+    if ! command -v journalctl >/dev/null || ! getent group systemd-journal >/dev/null; then return 0; fi
+    local reader="$NAME-journal"
+    id "$reader" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "/var/lib/$reader" \
+        --shell /usr/sbin/nologin --groups systemd-journal "$reader"
+    # New files take the group of the folder, so the agent can read them.
+    install -d -m 2750 -o "$reader" -g "$NAME" "/var/lib/$reader"
+    sed "s/waakr-machine/$NAME/g" > "$LIBRARY/collect-oom-kills" <<'COLLECTOR'
 #!/bin/sh
 set -eu
 export LC_ALL=C
 umask 077
-snapshot="$(mktemp /etc/waakr-machine/oom-kills.XXXXXX)"
+snapshot="$(mktemp /var/lib/waakr-machine-journal/oom-kills.XXXXXX)"
 diagnostics="$snapshot.stderr"
 trap 'rm -f "$snapshot" "$diagnostics"' EXIT
 status=0
@@ -74,14 +81,15 @@ if [ "$status" -ne 0 ] && { [ "$status" -ne 1 ] || [ -s "$diagnostics" ]; }; the
     cat "$diagnostics" >&2
     exit "$status"
 fi
-chgrp waakr-machine "$snapshot"
 chmod 0640 "$snapshot"
-mv -f "$snapshot" /etc/waakr-machine/oom-kills.jsonl
+mv -f "$snapshot" /var/lib/waakr-machine-journal/oom-kills.jsonl
 COLLECTOR
-        chmod 0750 "$LIBRARY/collect-oom-kills"
-        OOM_CRON="* * * * * root $LIBRARY/collect-oom-kills >/dev/null 2>&1"
-        "$LIBRARY/collect-oom-kills" || echo "Could not read OOM kills from the kernel journal." >&2
-    fi
+    chown root:root "$LIBRARY/collect-oom-kills"
+    chmod 0755 "$LIBRARY/collect-oom-kills"
+    # Every version of the agent reads this path.
+    ln -sfn "/var/lib/$reader/oom-kills.jsonl" "$CONFIG/oom-kills.jsonl"
+    OOM_CRON="* * * * * $reader $LIBRARY/collect-oom-kills >/dev/null 2>&1"
+    runuser -u "$reader" -- "$LIBRARY/collect-oom-kills" || echo "Could not read OOM kills from the kernel journal." >&2
 }
 
 # The Go rollout is explicit until the installer pin has passed its rollout.
@@ -244,7 +252,8 @@ go_split_cron() {
         if [ "$line" = "$GUARD" ]; then
             GUARDED=1
             own=go
-        elif [[ "$line" =~ ^[[:space:]]*# ]] || [[ "$line" == "* * * * * root $LIBRARY/collect-oom-kills$suffix" ]]; then
+        elif [[ "$line" =~ ^[[:space:]]*# ]] || [ "$line" = "* * * * * root $LIBRARY/collect-oom-kills$suffix" ] \
+            || [ "$line" = "* * * * * $NAME-journal $LIBRARY/collect-oom-kills$suffix" ]; then
             :
         elif [[ "$line" == *waakr-machine* || "$line" == *pingpong-machine* ]]; then
             [[ "$line" == *"$suffix" ]] || go_fail "Unknown machine job. No schedule changed."
@@ -568,8 +577,11 @@ go_install() {
     go_user "$ENTRY" doctor
     if [ "$MODE" = system ]; then prefix="$NAME "; fi
     cp "$TEMPORARY/other" "$TEMPORARY/planned"
-    if [ "$MODE" = system ] && [ -f "$FRESH" ] && ! grep -Fq "$LIBRARY/collect-oom-kills" "$TEMPORARY/other"; then
+    # Installations from before the second account ran the collector as root.
+    if [ "$MODE" = system ]; then
         install_oom
+        grep -Fvx -e "* * * * * root $LIBRARY/collect-oom-kills >/dev/null 2>&1" \
+            -e "* * * * * $NAME-journal $LIBRARY/collect-oom-kills >/dev/null 2>&1" "$TEMPORARY/other" > "$TEMPORARY/planned" || true
         if [ -n "$OOM_CRON" ]; then printf '%s\n' "$OOM_CRON" >> "$TEMPORARY/planned"; fi
     fi
     case "$SCHEDULER" in
@@ -694,19 +706,25 @@ uninstall_name_leftovers() {
 }
 
 uninstall_files() {
-    local path
-    for path in "$LIBRARY" "$CONFIG" "$STATE"; do
+    local path account
+    local -a paths=("$LIBRARY" "$CONFIG" "$STATE")
+    if [ "$(id -u)" -eq 0 ]; then paths+=("/var/lib/$NAME-journal"); fi
+    for path in "${paths[@]}"; do
         if [ -e "$path" ]; then
             rm -rf "$path"
             echo "Removed $path"
             FOUND=1
         fi
     done
-    if [ "$(id -u)" -eq 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
-        userdel "$ACCOUNT"
-        echo "Removed the system user $ACCOUNT"
+    [ "$(id -u)" -eq 0 ] || return 0
+    for account in "$NAME-journal" "$ACCOUNT"; do
+        id "$account" >/dev/null 2>&1 || continue
+        # The collector stops by itself within seconds.
+        for _ in {1..10}; do pgrep -u "$account" >/dev/null 2>&1 || break; sleep 1; done
+        userdel "$account"
+        echo "Removed the system user $account"
         FOUND=1
-    fi
+    done
 }
 
 # The schedule goes first, so cron cannot start the agent again meanwhile.
