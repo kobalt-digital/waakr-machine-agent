@@ -255,19 +255,36 @@ func TestSoak(t *testing.T) {
 	}
 }
 
-func TestLiveAddressIsScopedToIngest(t *testing.T) {
-	const ping = "wss://ping.waakr.com/live/v1/machine"
+func TestLiveReadingsUseTheirOwnHost(t *testing.T) {
+	const live = "https://live.waakr.com"
+	for base, want := range map[string]string{
+		"https://ping.waakr.com":              live,
+		"https://api.waakr.com":               live,
+		"https://pingpong.kobaltdigital.nl":   live,
+		"https://api.acc.waakr.com":           "https://ping.acc.waakr.com",
+		"https://ping.acc.waakr.com":          "https://ping.acc.waakr.com",
+		"https://own.example/tenant":          "https://own.example/tenant",
+		"https://ping.waakr.com.evil.example": "https://ping.waakr.com.evil.example",
+	} {
+		if got := liveBase(base); got != want {
+			t.Errorf("%s asks for tickets on %s", base, got)
+		}
+	}
+}
+
+func TestLiveAddressIsScopedToItsHost(t *testing.T) {
+	const live = "wss://live.waakr.com/live/v1/machine"
 	const custom = "wss://own.example/tenant/live/v1/machine"
 	for _, tc := range []struct{ base, advertised, want string }{
-		{"https://api.waakr.com", ping, ping},
-		{"https://pingpong.kobaltdigital.nl", ping, ping},
+		{"https://live.waakr.com", live, live},
+		{"https://live.waakr.com", "", live},
 		{"https://own.example/tenant", "", custom},
 		{"https://own.example/tenant", custom, custom},
-		{"https://own.example/tenant", ping, ""},
-		{"https://api.acc.waakr.com", ping, ""},
-		{"https://api.waakr.com", ping + "?key=x", ""},
-		{"https://ping.waakr.com", "ws://ping.waakr.com/live/v1/machine", ""},
-		{"https://ping.waakr.com", "wss://ping.waakr.com.evil.example/live/v1/machine", ""},
+		{"https://own.example/tenant", live, ""},
+		{"https://live.waakr.com", "wss://ping.waakr.com/live/v1/machine", ""},
+		{"https://live.waakr.com", live + "?key=x", ""},
+		{"https://live.waakr.com", "ws://live.waakr.com/live/v1/machine", ""},
+		{"https://live.waakr.com", "wss://live.waakr.com.evil.example/live/v1/machine", ""},
 	} {
 		got, err := socketURL(tc.base, tc.advertised)
 		if got != tc.want || (err == nil) != (tc.want != "") {

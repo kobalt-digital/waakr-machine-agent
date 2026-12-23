@@ -101,6 +101,11 @@ grant and can fail independently of minute reports. A `--cron` installation
 has no live readings and no continuous history. A restart clears the
 volatile buffer.
 
+Minute reports go to the configured URL. With a Waakr address the agent
+asks for its live ticket and opens its socket on `https://live.waakr.com`.
+A firewall that limits outgoing traffic must allow both hosts. A custom
+URL serves both itself.
+
 ## Release and recovery
 
 A stable repository tag publishes both PHP download names with their
