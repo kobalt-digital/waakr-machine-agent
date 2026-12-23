@@ -150,6 +150,26 @@ cron entry. The installer and Agent still accept the original `PINGPONG_*`
 variables. When both names are set, the Waakr value takes precedence.
 Releases supply the same binary and a matching checksum under both names.
 
+## Removing it
+
+Run the installer with `--uninstall`, as the account that installed the
+agent. It needs no key and no PHP.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/kobalt-digital/waakr-agent/main/machine/install.sh
+less install.sh
+sudo bash install.sh --uninstall
+```
+
+It stops the agent, then deletes its cron jobs, its service, the program, the
+configuration with the key, the state and the system user `waakr-machine`. It
+prints each folder it deletes. Other lines in the same crontab stay. If you
+keep the configuration or the state in a folder of your own, it names that
+folder and leaves it in place.
+
+Revoke the machine key in Waakr afterwards. Until then Waakr reports the
+machine as silent.
+
 ## Building and releasing
 
 Rebuild and commit `dist/waakr-machine.phar` and its checksum whenever the

@@ -19,7 +19,7 @@ openssl pkeyutl -sign -inkey "$work/test.key" -rawin -in "$work/release/waakr-ma
 rm "$work/test.key"
 
 # Expose only the installer dependencies, excluding PHP and real schedulers.
-for tool in bash env id date uname cp mkdir rm chmod cat grep printf cmp timeout flock mktemp awk sha256sum openssl sleep pgrep install mv; do
+for tool in bash env id date uname cp mkdir rm chmod cat grep printf cmp timeout flock mktemp awk sha256sum openssl sleep pgrep install mv sed head; do
     ln -s "$(type -P "$tool")" "$work/bin/$tool"
 done
 cat > "$work/bin/crontab" <<'STUB'
@@ -336,6 +336,55 @@ rm "$work/$area/running"
 reject --go --service
 test ! -e "$work/$area/running"
 
+# Uninstalling stops what runs, removes only what the installer added and
+# finds nothing the second time.
+removed() {
+    for path in .local/lib .config .local/state; do
+        test ! -e "$work/$area/$path/$1"
+    done
+    if grep -q -- '-machine' "$work/$area/cron"; then exit 1; fi
+    grep -Fxq '@daily backup' "$work/$area/cron"
+}
+test_key=""
+area=new-service
+echo 1 > "$work/$area/running"
+touch "$work/$area/bad-stop"
+reject --uninstall
+test -f "$work/$area/.config/waakr-machine/config.json"
+rm "$work/$area/bad-stop"
+run_install --uninstall
+removed waakr-machine
+test ! -e "$work/$area/running"
+test ! -e "$work/$area/.config/systemd/user/waakr-machine.service"
+run_install --uninstall
+grep -Fq 'No machine agent found' "$work/output"
+
+linger=no
+area=uninstall-running
+legacy_fixture
+entry="$work/$area/.local/lib/pingpong-machine/go/waakr-machine"
+run_install --migrate-go --cron-live --confirmed-slot "$(slot)"
+start_run "$work/$area/state"
+run_install --uninstall
+if running; then exit 1; fi
+removed pingpong-machine
+test -s "$work/$area/state/state.json"
+grep -Fq "Left $work/$area/state in place" "$work/output"
+
+# The original PHP installation, with its configuration on a path of its own.
+area=uninstall-php
+legacy_fixture
+oldconf="$work/$area/alternate.json"
+mv "$conf" "$oldconf"
+conf=""
+sed -i "s|/usr/bin/php8.2|PINGPONG_MACHINE_CONFIG=$oldconf /usr/bin/php8.2|g" "$work/$area/cron"
+run_install --uninstall
+removed pingpong-machine
+test -s "$oldconf"
+grep -Fq "Left $oldconf in place" "$work/output"
+oldconf=""
+linger=yes
+
 if [ -n "${WAAKR_TEST_SYSTEM_IMAGE:-}" ]; then
     docker run --rm --network none --pull=never --entrypoint /bin/bash \
         --mount "type=bind,source=$work/release,target=/fixture,readonly" \
@@ -350,4 +399,4 @@ printf 'changed' >> "$work/release/waakr-machine.manifest"
 reject --migrate-go --confirmed-slot "$(( $(date +%s) / 60 ))"
 cmp "$work/$area/cron" "$work/$area/original"
 cmp "$conf" "$work/$area/before.json"
-printf 'Installer, migration, reinstallation, continuous cron, conflict, failed service, rollback and signature checks passed.\n'
+printf 'Installer, migration, reinstallation, continuous cron, conflict, failed service, rollback, uninstall and signature checks passed.\n'

@@ -14,6 +14,9 @@
 #
 # The key can also come from WAAKR_KEY, so it stays out of your shell
 # history.
+#
+# --uninstall removes everything this script installed for the account that
+# runs it. It needs no key.
 
 set -euo pipefail
 
@@ -30,7 +33,7 @@ URL="${WAAKR_URL:-${PINGPONG_URL:-}}"
 KEY="${WAAKR_KEY:-${PINGPONG_KEY:-}}"
 PHP="${WAAKR_PHP:-${PINGPONG_PHP:-}}"
 
-GO_ACTION="" SCHEDULER=auto CONFIRMED="" ROTATE=0
+GO_ACTION="" SCHEDULER=auto CONFIRMED="" ROTATE=0 UNINSTALL=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --go) GO_ACTION=go; shift ;;
@@ -42,6 +45,7 @@ while [ $# -gt 0 ]; do
         --cron-live) SCHEDULER=cron-live; shift ;;
         --service) SCHEDULER=service; shift ;;
         --rotate-key) ROTATE=1; shift ;;
+        --uninstall) UNINSTALL=1; shift ;;
         --url) URL="${2:?--url needs a destination}"; shift 2 ;;
         --key) KEY="$2"; shift 2 ;;
         --php) PHP="$2"; shift 2 ;;
@@ -604,6 +608,128 @@ go_install() {
     rm -f "$FRESH"
     echo "Installed the Go machine agent. Verify the next three minute receipts in Waakr."
 }
+
+# Everything below, up to the end of uninstall_one, undoes an installation.
+# Each step leaves things so that --uninstall can run again after a failure.
+uninstall_paths() {
+    NAME="$1"
+    if [ "$(id -u)" -eq 0 ]; then
+        LIBRARY="/usr/local/lib/$NAME" CONFIG="/etc/$NAME" STATE="/var/lib/$NAME"
+        CRON_FILE="/etc/cron.d/$NAME"
+        UNIT_FILE="/etc/systemd/system/$NAME.service"
+        SYSTEMCTL=(systemctl)
+        ACCOUNT="$NAME"
+    else
+        LIBRARY="$HOME/.local/lib/$NAME" CONFIG="$HOME/.config/$NAME" STATE="$HOME/.local/state/$NAME"
+        CRON_FILE=""
+        UNIT_FILE="$HOME/.config/systemd/user/$NAME.service"
+        SYSTEMCTL=(systemctl --user)
+        ACCOUNT="$(id -un)"
+    fi
+}
+
+uninstall_read_cron() {
+    if [ -n "$CRON_FILE" ]; then
+        cat "$CRON_FILE" 2>/dev/null || true
+    elif command -v crontab >/dev/null; then
+        crontab -l 2>/dev/null || true
+    fi
+}
+
+# Every job of ours runs a file in the library, so a line that does not name
+# it belongs to someone else and stays.
+uninstall_schedule() {
+    local before rest
+    before="$(uninstall_read_cron)"
+    [[ "$before" == *"$LIBRARY/"* ]] || return 0
+    rest="$(printf '%s\n' "$before" | grep -Fv -e "$LIBRARY/" -e "# Temporary $NAME service handover" \
+        -e '# The machine agent of Waakr: https://github.com/' \
+        -e '# The machine agent of PingPong: https://github.com/' || true)"
+    if [ -z "$CRON_FILE" ]; then
+        printf '%s' "${rest:+$rest$'\n'}" | crontab -
+    elif [ -z "${rest//[[:space:]]/}" ]; then
+        rm -f "$CRON_FILE"
+    else
+        printf '%s\n' "$rest" > "$CRON_FILE"
+        echo "Kept $CRON_FILE, it holds jobs this script did not add."
+    fi
+    FOUND=1
+}
+
+uninstall_processes() {
+    local pids
+    if [ -e "$UNIT_FILE" ]; then
+        "${SYSTEMCTL[@]}" disable --now "$NAME.service" \
+            || go_fail "Cannot stop $NAME.service, so its files stay. Stop it and run --uninstall again."
+        rm -f "$UNIT_FILE"
+        "${SYSTEMCTL[@]}" daemon-reload
+        FOUND=1
+    fi
+    if [ ! -d "$LIBRARY" ] || ! id "$ACCOUNT" >/dev/null 2>&1; then return 0; fi
+    if ! command -v pgrep >/dev/null; then
+        echo "Cannot look for a running agent without pgrep. One that runs from cron stops at the next reboot." >&2
+        return 0
+    fi
+    for _ in {1..15}; do
+        pids="$(pgrep -u "$(id -u "$ACCOUNT")" -f "(^| )$LIBRARY/[^ ]+ (run|tick|self-update|rollback)( |$)" || true)"
+        [ -n "$pids" ] || return 0
+        # shellcheck disable=SC2086 # One argument per process id.
+        kill $pids 2>/dev/null || true
+        sleep 1
+    done
+    go_fail "The machine agent is still running, so its files stay. Run --uninstall again."
+}
+
+# An operator can keep the configuration or the state elsewhere. Name such a
+# path instead of deleting something this script did not create.
+uninstall_name_leftovers() {
+    local file custom
+    file="$({ uninstall_read_cron; cat "$UNIT_FILE" 2>/dev/null || true; } \
+        | grep -F "$LIBRARY/" -B 2 | sed -nE 's/.*(WAAKR|PINGPONG)_MACHINE_CONFIG=([^ ]+).*/\2/p' | head -n 1 || true)"
+    file="${file:-$CONFIG/config.json}"
+    [ -f "$file" ] || return 0
+    if [ "$file" != "$CONFIG/config.json" ]; then echo "Left $file in place. It holds the machine key."; fi
+    custom="$(sed -nE 's/.*"state_dir"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$file")"
+    if [ -n "$custom" ] && [ "${custom%/}" != "$STATE" ]; then echo "Left $custom in place. The agent kept its state there."; fi
+}
+
+uninstall_files() {
+    local path
+    for path in "$LIBRARY" "$CONFIG" "$STATE"; do
+        if [ -e "$path" ]; then
+            rm -rf "$path"
+            echo "Removed $path"
+            FOUND=1
+        fi
+    done
+    if [ "$(id -u)" -eq 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
+        userdel "$ACCOUNT"
+        echo "Removed the system user $ACCOUNT"
+        FOUND=1
+    fi
+}
+
+# The schedule goes first, so cron cannot start the agent again meanwhile.
+uninstall_one() {
+    uninstall_paths "$1"
+    uninstall_name_leftovers
+    uninstall_schedule
+    uninstall_processes
+    uninstall_files
+}
+
+if [ "$UNINSTALL" = 1 ]; then
+    if [ "$(id -u)" -ne 0 ] && [[ "${HOME:-}" != /?* ]]; then go_fail "Set HOME to the account that installed the agent."; fi
+    FOUND=0
+    uninstall_one waakr-machine
+    uninstall_one pingpong-machine
+    if [ "$FOUND" = 0 ]; then
+        echo "No machine agent found for $(id -un). Run this as the account that installed it."
+        exit 0
+    fi
+    echo "Removed the machine agent. Revoke its key in Waakr, or Waakr reports this machine as silent."
+    exit 0
+fi
 
 go_paths
 if [ -n "$GO_ACTION" ]; then

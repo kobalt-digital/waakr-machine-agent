@@ -44,7 +44,7 @@ touch "/usr/local/lib/$name/agent/$name.phar"
 printf 'existing collector' > "/usr/local/lib/$name/collect-oom-kills"
 cron="/etc/cron.d/$name"
 cat > "$cron" <<CRON
-# Previous installation
+# The machine agent of PingPong: https://github.com/kobalt-digital/pingpong-agent
 * * * * * root /usr/local/lib/$name/collect-oom-kills >/dev/null 2>&1
 * * * * * $name /usr/bin/php /usr/local/lib/$name/agent/$name.phar tick --without-sites >/dev/null 2>&1
 35 4 * * * $name /usr/bin/php /usr/local/lib/$name/agent/$name.phar self-update >/dev/null 2>&1
@@ -75,4 +75,23 @@ runuser -u "$name" -- "/usr/local/lib/$name/go/waakr-machine" doctor
 run_install --restore-php --confirmed-slot "$(( $(date +%s) / 60 ))"
 cmp "$cron" /tmp/original
 test ! -f /run/mock-service
-printf 'System account, legacy paths, state, OOM export, scheduler and recovery passed.\n'
+
+# Another job in our cron file belongs to the operator and stays.
+echo '0 3 * * * root /usr/local/bin/backup' >> "$cron"
+run_install --migrate-go --confirmed-slot "$(( $(date +%s) / 60 ))" --service
+run_install --uninstall
+test "$(grep -v '^ *$' "$cron")" = '0 3 * * * root /usr/local/bin/backup'
+for path in "/usr/local/lib/$name" "/etc/$name" "/var/lib/$name" "/etc/systemd/system/$name.service" /run/mock-service; do
+    test ! -e "$path"
+done
+if id "$name" 2>/dev/null; then exit 1; fi
+rm "$cron"
+
+# A fresh installation leaves nothing behind at all.
+name=waakr-machine
+WAAKR_KEY=fixture-credential run_install --go --service
+test -s /run/mock-service
+run_install --uninstall
+if find /etc /usr/local /var /run /home /root -name "*$name*" 2>/dev/null | grep .; then exit 1; fi
+if grep -q "$name" /etc/passwd /etc/group /etc/shadow; then exit 1; fi
+printf 'System account, legacy paths, state, OOM export, scheduler, recovery and removal passed.\n'
