@@ -231,12 +231,18 @@ unset installer
 test -s "$work/$area/running"
 finish_guarded
 
+# Reads who holds the lock. Trying to take it could turn away the very
+# process this waits for.
+holds_lock() {
+    local inode
+    inode="$(stat -c %i "$1" 2>/dev/null)" && grep -Eq "FLOCK .*:$inode " /proc/locks
+}
 # Without a service manager cron keeps one continuous process alive. This
 # starts it as cron does, and leaves nothing running after each switch.
 start_run() {
     env -i HOME="$work/$area" PATH="$work/bin" "$name=$conf" "$entry" run > /dev/null 2>&1 &
     for _ in {1..50}; do
-        if pgrep -f "^$entry run$" >/dev/null && ! flock -n "$1/machine.lock" true; then return 0; fi
+        if pgrep -f "^$entry run$" >/dev/null && holds_lock "$1/machine.lock"; then return 0; fi
         sleep 0.1
     done
     return 1
