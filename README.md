@@ -40,15 +40,10 @@ To change only the destination, set `url` to `https://ping.waakr.com` in
 the active config file. The next cron run reads it. Leave the key, state
 and cron entries in place.
 
-The installer pinned by Waakr (`v1.11.0`) writes
-`/etc/pingpong-machine/config.json` for system installs and
-`~/.config/pingpong-machine/config.json` for user installs. Check the
-cron entry for a config path override before editing either file.
-
-The installer in this directory uses the `waakr-machine` paths below for new
-installs, except when only `PINGPONG_DIST` points to a mirror. It keeps existing
-paths on updates. Use the same installer for each server. Running the pinned
-installer after a direct Waakr install can create a second cron job.
+New installs use the `waakr-machine` paths below. A machine that already has
+`pingpong-machine` paths, such as `/etc/pingpong-machine/config.json`, keeps
+them when you run the installer again.
+Check the cron entry for a config path override before editing either file.
 
 **As root** (a Forge server) it installs for the whole machine:
 
@@ -57,11 +52,18 @@ installer after a direct Waakr install can create a second cron job.
 | The phar (owned by `waakr-machine`) | `/usr/local/lib/waakr-machine/agent/waakr-machine.phar` |
 | The config (key and URL, 0640) | `/etc/waakr-machine/config.json` |
 | What it remembers between runs | `/var/lib/waakr-machine` |
-| Cron | `/etc/cron.d/waakr-machine`: `tick` every minute and `self-update` once a day, both as the system user `waakr-machine`, never as root |
+| Cron | `/etc/cron.d/waakr-machine`: `tick` every minute and `self-update` once a day, both as the system user `waakr-machine` |
+| The OOM collector (owned by root, only where `journalctl` exists) | `/usr/local/lib/waakr-machine/collect-oom-kills`, every minute as root from the same cron file |
+| What the collector found | `/etc/waakr-machine/oom-kills.jsonl` |
 
-It runs as the unprivileged user `waakr-machine`. Versions before 1.1.0
-also installed a copy of `du` that could read every file, to measure the
-sites. Running the installer again removes it.
+The agent and its updates run as the unprivileged user `waakr-machine`. The
+OOM collector is the one part that runs as root, because the agent's own user
+may not read the kernel journal. It is a short shell script that copies the
+kernel's lines about killed processes of the last 24 hours to a file the
+agent can read. It opens no connection, and an update never changes it.
+
+Versions before 1.1.0 also installed a copy of `du` that could read every
+file, to measure the sites. Running the installer again removes it.
 
 **Without root** (shared hosting) it installs for you alone, in
 `~/.local/lib/waakr-machine`, `~/.config/waakr-machine` and your crontab.
@@ -104,11 +106,21 @@ OOM kills and the agent reports them with its minute tick.
   Waakr took them, so a tick that does not get through sends them again,
   and a rotated log loses no line. A first install starts at the end of the
   log;
+- the kernel's OOM kills of the last 24 hours, at most 100: when, the name
+  and id of the process, its user id and its memory (`oom_kill_events`,
+  without root always empty);
+- how long earlier ticks did not get through and why (`connectivity`);
+- once an hour, the name of every account in `/etc/passwd` (`unix_users`,
+  only when installed as root), so Waakr can tie a site to the account it
+  runs as. Only the names: no user ids, home directories, shells or
+  passwords;
 - the processes per Unix user: how many, the CPU seconds they used since the
   previous tick, their memory and swap, and their top 4 normalized process
   groups with per-process count, CPU seconds and RSS memory (plus any
   `watch_users` and `watch_processes` Waakr asks for, up to 128 users and
   32 process groups per user). Kernel threads count as the user `kernel`.
+
+Every key is described in [docs/payloads.md](../docs/payloads.md#machine-tick).
 
 Command lines are only inspected locally to normalize `php-fpm: {pool}`,
 `php-fpm: master`, `php artisan <subcommand>`, `node <script>` and
