@@ -13,7 +13,7 @@ namespace KobaltDigital\Waakr\Machine;
 class Agent
 {
     /** The release that ships it, without its `v`: publishing a release whose tag differs attaches no phar. */
-    public const VERSION = '1.14.0';
+    public const VERSION = '1.15.0';
 
     public const SCHEMA = 1;
 
