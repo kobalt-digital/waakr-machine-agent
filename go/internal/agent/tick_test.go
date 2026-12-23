@@ -15,7 +15,7 @@ import (
 )
 
 func fixture(_ context.Context, c Config, s State, now time.Time) collection {
-	return collection{body: map[string]any{"unix_user": "shop", "mode": c.Mode, "sent_at": dateString(now), "connectivity": get[*gap](s, "unreachable")}, inventory: true, next: &Cursor{2, 30}}
+	return collection{body: map[string]any{"unix_user": "shop", "mode": c.Mode, "sent_at": dateString(now), "connectivity": get[*gap](s, "unreachable")}, next: &Cursor{2, 30}}
 }
 func TestTickConfirmation(t *testing.T) {
 	for _, test := range []struct {
@@ -51,7 +51,7 @@ func TestTickConfirmation(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if (get[Cursor](s, "package_log").Offset == 30) != test.accepted || (get[int64](s, "unix_users_sent_at") != 0) != test.accepted {
+			if (get[Cursor](s, "package_log").Offset == 30) != test.accepted {
 				t.Fatal("unconfirmed changes consumed")
 			}
 			if actual := get[gap](s, "unreachable").Error; actual != test.reason {
@@ -81,6 +81,14 @@ func TestNoRedirect(t *testing.T) {
 		t.Fatal("redirect followed")
 	}
 }
+func TestSystemReportHoldsNoListOfAccounts(t *testing.T) {
+	dir := t.TempDir()
+	data := collect(t.Context(), Config{Mode: "system", StateDir: dir, File: dir + "/config.json"}, State{}, time.Now())
+	if _, ok := data.body["unix_users"]; ok || data.body["mode"] != "system" {
+		t.Fatal("the report names every account")
+	}
+}
+
 func TestActualMachineAgainstIsolatedReceiver(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reads real Linux counters")
@@ -97,7 +105,7 @@ func TestActualMachineAgainstIsolatedReceiver(t *testing.T) {
 				t.Errorf("missing %s", field)
 			}
 		}
-		if m["mode"] != "user" || m["unix_users"] != nil || m["live_capable"] != false {
+		if m["mode"] != "user" || m["live_capable"] != false {
 			t.Error("unexpected system fields")
 		}
 		b, _ := json.Marshal(m["processes"])

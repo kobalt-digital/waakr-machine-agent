@@ -57,14 +57,10 @@ type ProcessReport struct {
 	Users    []userStats `json:"users"`
 }
 
-type accounts struct {
-	names map[int]string
-	local []string
-}
+type accounts struct{ names map[int]string }
 
 func parseAccounts(data string) accounts {
-	a := accounts{names: map[int]string{}, local: []string{}}
-	seen := map[string]bool{}
+	a := accounts{names: map[int]string{}}
 	for line := range strings.SplitSeq(data, "\n") {
 		f := strings.SplitN(line, ":", 4)
 		if len(f) < 3 || !validName(f[0]) {
@@ -77,17 +73,12 @@ func parseAccounts(data string) accounts {
 		if a.names[uid] == "" {
 			a.names[uid] = f[0]
 		}
-		if !seen[f[0]] {
-			a.local = append(a.local, f[0])
-			seen[f[0]] = true
-		}
 	}
 	return a
 }
 
 // Static builds have no libc lookup. Resolve only missing process owners
 // through the host's configured name service, in one bounded invocation.
-// Directory users never become part of the local account inventory.
 func (a accounts) resolve(ctx context.Context, uids []int) {
 	args := []string{"passwd"}
 	seen := map[int]bool{}

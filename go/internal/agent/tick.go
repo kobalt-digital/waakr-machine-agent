@@ -35,7 +35,6 @@ type gap struct {
 type collection struct {
 	body       map[string]any
 	next       *Cursor
-	inventory  bool
 	incomplete bool
 	state      State
 }
@@ -66,8 +65,7 @@ func username(a accounts) string {
 	return a.name(uid)
 }
 func collect(ctx context.Context, c Config, state State, now time.Time) collection {
-	data := read("/etc/passwd")
-	a := parseAccounts(data)
+	a := parseAccounts(read("/etc/passwd"))
 	me := username(a)
 	system := c.Mode == "system"
 	base := "/"
@@ -108,10 +106,6 @@ func collect(ctx context.Context, c Config, state State, now time.Time) collecti
 		body["processes"] = r
 		state.set("processes", snapshot)
 	}
-	inventory := system && data != "" && now.Unix()-get[int64](state, "unix_users_sent_at") >= 3600
-	if inventory {
-		body["unix_users"] = a.local
-	}
 	if system {
 		body["oom_kill_events"] = oom(filepath.Join(filepath.Dir(c.File), "oom-kills.jsonl"), now)
 	}
@@ -122,7 +116,7 @@ func collect(ctx context.Context, c Config, state State, now time.Time) collecti
 	if len(changes) == 0 && next != nil {
 		state.set("package_log", next)
 	}
-	return collection{body: body, next: next, inventory: inventory, incomplete: incomplete, state: state}
+	return collection{body: body, next: next, incomplete: incomplete, state: state}
 }
 func (r *Runner) gather(ctx context.Context, c Config, s State, now time.Time) (collection, error) {
 	// At most one blocked kernel read can survive a deadline. The live path
@@ -216,11 +210,10 @@ func validWatches(ack acknowledgement) ([]string, []Watch) {
 // Commit the exact bytes with the reservation. Only a receiver that
 // advertised durable receipts may see them again, and only in this slot.
 type pendingTick struct {
-	Payload   []byte
-	Next      *Cursor
-	Inventory bool
-	Version   string
-	At        time.Time
+	Payload []byte
+	Next    *Cursor
+	Version string
+	At      time.Time
 }
 
 func due(s State, c Config, slot int64) bool {
@@ -257,7 +250,7 @@ func (r *Runner) prepare(ctx context.Context, c Config, s State, now time.Time, 
 	if err != nil {
 		return pendingTick{}, err
 	}
-	pending := pendingTick{payload, data.next, data.inventory, Version, now}
+	pending := pendingTick{payload, data.next, Version, now}
 	s.set("go_sent_slot", slot)
 	s.set("package_history_incomplete", data.incomplete)
 	if get[string](s, "go_receipts_source") == c.source() {
@@ -319,9 +312,6 @@ func (r *Runner) Tick(ctx context.Context, c Config, now time.Time, h *History) 
 		s.set("watch_processes", groups)
 		if report.Next != nil {
 			s.set("package_log", report.Next)
-		}
-		if report.Inventory {
-			s.set("unix_users_sent_at", report.At.Unix())
 		}
 		streak := int64(1)
 		if previous, err := time.Parse(time.RFC3339, get[string](s, "go_last_recorded")); err == nil && previous.Unix()/60+1 == slot && get[string](s, "go_last_version") == report.Version {

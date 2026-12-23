@@ -146,7 +146,7 @@ func TestPreflightNeverReplacesUnexpectedState(t *testing.T) {
 	}
 }
 
-func TestNameServiceKeepsTheLocalInventorySeparate(t *testing.T) {
+func TestNameServiceFindsAnAccountMissingFromPasswd(t *testing.T) {
 	if !exists("/usr/bin/getent") {
 		t.Skip("no host name service tool")
 	}
@@ -158,7 +158,7 @@ func TestNameServiceKeepsTheLocalInventorySeparate(t *testing.T) {
 	}
 	a := parseAccounts("")
 	a.resolve(t.Context(), []int{uid, uid, -1})
-	if a.name(uid) != expected || len(a.local) != 0 {
-		t.Fatal("looked up account crossed into the inventory")
+	if a.name(uid) != expected {
+		t.Fatal("account not found")
 	}
 }

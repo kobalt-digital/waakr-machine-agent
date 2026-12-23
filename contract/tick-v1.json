@@ -118,10 +118,6 @@
         }
     ],
     "connectivity": null,
-    "unix_users": [
-        "root",
-        "shop"
-    ],
     "tick_id": 29964132,
     "agent_runtime": "go",
     "live_capable": true,

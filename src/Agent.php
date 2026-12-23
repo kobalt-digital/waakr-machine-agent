@@ -17,9 +17,6 @@ class Agent
 
     public const SCHEMA = 1;
 
-    /** How often a system installation reports its local account inventory. */
-    public const UNIX_USERS_EVERY_SECONDS = 3600;
-
     public function __construct(
         private Config $config,
         private Client $client,
@@ -60,11 +57,6 @@ class Agent
         }
 
         $gap = $this->state->get('unreachable');
-        $lastInventory = $this->state->get('unix_users_sent_at');
-        $unixUsers = $this->config->system && (! is_int($lastInventory) || $now - $lastInventory >= self::UNIX_USERS_EVERY_SECONDS)
-            ? $this->users->localAccounts()
-            : null;
-
         $packageChanges = $this->packageLog->read($this->state->get('package_log'));
 
         $response = $this->client->post('api/machine/tick', [
@@ -74,14 +66,9 @@ class Agent
             'processes' => $processes,
             'oom_kill_events' => $this->config->system ? $this->vitals->oomKills((int) $now) : [],
             'connectivity' => is_array($gap) ? $gap : null,
-            ...($unixUsers === null ? [] : ['unix_users' => $unixUsers]),
         ]);
 
         $sent = $response !== null && $response['status'] >= 200 && $response['status'] < 300;
-        if ($sent && $unixUsers !== null) {
-            $this->state->set('unix_users_sent_at', (int) $now);
-        }
-
         if ($sent) {
             $this->rememberWatchRules($response['body']);
         }
