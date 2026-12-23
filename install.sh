@@ -39,6 +39,7 @@ while [ $# -gt 0 ]; do
         --restore-php) GO_ACTION=restore; shift ;;
         --confirmed-slot) CONFIRMED="${2:?--confirmed-slot needs a UTC minute}"; shift 2 ;;
         --cron) SCHEDULER=cron; shift ;;
+        --cron-live) SCHEDULER=cron-live; shift ;;
         --service) SCHEDULER=service; shift ;;
         --rotate-key) ROTATE=1; shift ;;
         --url) URL="${2:?--url needs a destination}"; shift 2 ;;
@@ -233,7 +234,7 @@ go_split_cron() {
     : > "$TEMPORARY/other"
     : > "$TEMPORARY/php"
     : > "$TEMPORARY/go"
-    PHP_TICKS=0 PHP_UPDATES=0 GO_TICKS=0 GO_UPDATES=0 GUARDED=0
+    PHP_TICKS=0 PHP_UPDATES=0 GO_TICKS=0 GO_RUNS=0 GO_UPDATES=0 GUARDED=0
     while IFS= read -r line || [ -n "$line" ]; do
         own=other
         if [ "$line" = "$GUARD" ]; then
@@ -261,7 +262,10 @@ go_split_cron() {
             php_cmd="${php_cmd#"WAAKR_MACHINE_CONFIG=$CONF "}"
             php_cmd="${php_cmd#"PINGPONG_MACHINE_CONFIG=$CONF "}"
             go_cmd="$CONFIG_VAR=$CONF $ENTRY $job"
-            if [ "$prefix" = "$go_cmd" ]; then
+            if [ "$job" = tick ] && [ "$prefix" = "$CONFIG_VAR=$CONF $ENTRY run" ]; then
+                own=go
+                GO_RUNS=$((GO_RUNS + 1))
+            elif [ "$prefix" = "$go_cmd" ]; then
                 own=go
                 if [ "$job" = tick ]; then GO_TICKS=$((GO_TICKS + 1)); else GO_UPDATES=$((GO_UPDATES + 1)); fi
             elif [[ "$prefix" == *" $PHP_FILE $job" ]] && [[ "$php_cmd" =~ ^(/[-A-Za-z0-9._/]+/)?php[0-9.]*$ ]]; then
@@ -276,7 +280,7 @@ go_split_cron() {
         fi
         printf '%s\n' "$line" >> "$TEMPORARY/$own"
     done < "$TEMPORARY/before"
-    if ! { [ "$((PHP_TICKS + GO_TICKS))" -le 1 ] && [ "$((PHP_UPDATES + GO_UPDATES))" -le 1 ]; }; then go_fail "Conflicting machine schedules."; fi
+    if ! { [ "$((PHP_TICKS + GO_TICKS + GO_RUNS))" -le 1 ] && [ "$((PHP_UPDATES + GO_UPDATES))" -le 1 ]; }; then go_fail "Conflicting machine schedules."; fi
 }
 
 go_service() {
@@ -360,16 +364,17 @@ go_choose_scheduler() {
     fi
     if [ "$SCHEDULER" = auto ]; then
         if [ "$GUARDED" = 1 ]; then SCHEDULER=service
+        elif [ "$GO_RUNS" = 1 ]; then SCHEDULER=cron-live
         elif [ "$GO_TICKS" = 1 ]; then SCHEDULER=cron
         elif [ "$service_available" = 1 ]; then SCHEDULER=service
         else SCHEDULER=cron; fi
     fi
     if [ "$SCHEDULER" = service ] && [ "$service_available" != 1 ]; then
-        go_fail "No persistent service manager available. Use --cron for minute reporting only."
+        go_fail "No persistent service manager available. Use --cron-live if the host allows a continuous process, or --cron for minute reporting only."
     fi
     if [ -e "$SERVICE_DIR/$UNIT" ]; then
         grep -Fxq "ExecStart=$ENTRY run" "$SERVICE_DIR/$UNIT" || go_fail "Unknown machine service."
-        if ! { [ "$SCHEDULER" = service ] && [ "$GO_TICKS" = "$GUARDED" ] && [ "$PHP_TICKS" = 0 ]; }; then go_fail "Multiple active machine schedules."; fi
+        if ! { [ "$SCHEDULER" = service ] && [ "$GO_TICKS" = "$GUARDED" ] && [ "$((GO_RUNS + PHP_TICKS))" = 0 ]; }; then go_fail "Multiple active machine schedules."; fi
         if [ "$GO_ACTION" = go ] && [ "$GUARDED" = 0 ] && [ ! -f "$FRESH" ] && ! "${SYSTEMCTL[@]}" is-active --quiet "$UNIT"; then
             go_fail "An inactive service needs a schedule review before activation."
         fi
@@ -429,7 +434,26 @@ go_check_slot() {
 go_tick_line() {
     local prefix=""
     if [ "$MODE" = system ]; then prefix="$NAME "; fi
-    printf '* * * * * %s%s=%s %s tick >/dev/null 2>&1\n' "$prefix" "$CONFIG_VAR" "$CONF" "$ENTRY"
+    printf '* * * * * %s%s=%s %s %s >/dev/null 2>&1\n' "$prefix" "$CONFIG_VAR" "$CONF" "$ENTRY" "${1:-tick}"
+}
+
+# Cron starts this process again as soon as it is gone. Put the minute tick
+# back first: the state lock holds it off while the process still runs, and
+# an interrupted switch leaves a complete cron installation behind.
+go_stop_run() {
+    local uid pid
+    if [ "$MODE" = system ]; then uid="$(id -u "$NAME")"; else uid="$(id -u)"; fi
+    cp "$TEMPORARY/other" "$TEMPORARY/ticking"
+    {
+        go_tick_line
+        grep -F "$ENTRY self-update " "$TEMPORARY/go"
+    } >> "$TEMPORARY/ticking"
+    go_keep_schedule "$TEMPORARY/ticking"
+    for pid in $(pgrep -u "$uid" -f "^$ENTRY run$"); do
+        kill "$pid" 2>/dev/null || true
+    done
+    go_drain "$ENTRY"
+    GO_TICKS=1 GO_RUNS=0
 }
 
 # A crash between exchanging cron and starting or stopping systemd must
@@ -450,6 +474,7 @@ go_restore_php() {
     if ! { [ -s "$BACKUP/cron" ] && [ -f "$PHP_FILE" ] && [ "$PHP_TICKS" = 0 ]; }; then go_fail "No previous PHP installation is available."; fi
     go_check_slot
     go_user "$ENTRY" confirm-restore
+    if [ "$GO_RUNS" = 1 ]; then go_stop_run; fi
     cat "$TEMPORARY/other" "$BACKUP/cron" > "$TEMPORARY/planned"
     if [ -e "$SERVICE_DIR/$UNIT" ]; then
         go_guard_service "$TEMPORARY/go"
@@ -492,13 +517,13 @@ go_install() {
 
     if [ "$GO_ACTION" = check ]; then
         printf 'Architecture %s\n' "$(uname -m)"
-        printf 'Mode %s\nConfiguration %s\nScheduler %s\nPHP ticks %d\nPHP updates %d\nGo ticks %d\nGo updates %d\n' \
-            "$MODE" "$CONF" "$SCHEDULER" "$PHP_TICKS" "$PHP_UPDATES" "$GO_TICKS" "$GO_UPDATES"
+        printf 'Mode %s\nConfiguration %s\nScheduler %s\nPHP ticks %d\nPHP updates %d\nGo ticks %d\nGo runs %d\nGo updates %d\n' \
+            "$MODE" "$CONF" "$SCHEDULER" "$PHP_TICKS" "$PHP_UPDATES" "$GO_TICKS" "$GO_RUNS" "$GO_UPDATES"
         if [ "$existing" = 1 ]; then go_user "$ENTRY" doctor; fi
         return 0
     fi
     if [ "$GO_ACTION" = restore ]; then go_restore_php; return; fi
-    if [ "$GO_ACTION" = go ] && [ "$existing" = 1 ] && [ "$GO_TICKS" = 0 ] && [ ! -e "$SERVICE_DIR/$UNIT" ] && [ ! -f "$FRESH" ]; then
+    if [ "$GO_ACTION" = go ] && [ "$existing" = 1 ] && [ "$((GO_TICKS + GO_RUNS))" = 0 ] && [ ! -e "$SERVICE_DIR/$UNIT" ] && [ ! -f "$FRESH" ]; then
         go_fail "An inactive installation needs a schedule review before activation."
     fi
     if [ "$GO_ACTION" = migrate ]; then
@@ -543,9 +568,10 @@ go_install() {
         install_oom
         if [ -n "$OOM_CRON" ]; then printf '%s\n' "$OOM_CRON" >> "$TEMPORARY/planned"; fi
     fi
-    if [ "$SCHEDULER" = cron ]; then
-        go_tick_line >> "$TEMPORARY/planned"
-    fi
+    case "$SCHEDULER" in
+        cron) go_tick_line >> "$TEMPORARY/planned" ;;
+        cron-live) go_tick_line run >> "$TEMPORARY/planned" ;;
+    esac
     minute="$(awk '/ self-update / {print $1; exit}' "$TEMPORARY/go" "$TEMPORARY/php")"
     minute="${minute:-$((RANDOM % 60))}"
     printf '%s 4 * * * %s%s=%s %s self-update >/dev/null 2>&1\n' "$minute" "$prefix" "$CONFIG_VAR" "$CONF" "$ENTRY" >> "$TEMPORARY/planned"
@@ -561,14 +587,17 @@ go_install() {
         go_check_slot
         if [ "$SCHEDULER" = service ]; then go_guard_service "$TEMPORARY/planned"; fi
     fi
+    if [ "$GO_RUNS" = 1 ] && [ "$SCHEDULER" != cron-live ]; then go_stop_run; fi
     if [ "$SCHEDULER" = service ]; then
         if [ "$GO_ACTION" = go ] && [ "$GO_TICKS" = 1 ] && [ "$GUARDED" = 0 ]; then
             go_guard_service "$TEMPORARY/planned"
         fi
         go_service
         go_start_service || go_fail "Cannot verify the machine service started."
+    elif [ "$SCHEDULER" = cron-live ]; then
+        echo "Cron starts the agent at the next minute and again whenever it is gone."
     else
-        echo "Cron reports every minute. Live readings require a persistent service."
+        echo "Cron reports every minute. Live readings require --service or --cron-live."
     fi
     go_keep_schedule
     REPLACED=0 NEW_UNIT=0

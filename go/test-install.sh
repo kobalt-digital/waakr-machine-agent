@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
 [ "$(id -u)" != 0 ] || { echo "Run the fixture as a regular account." >&2; exit 1; }
 sed -n '/^-----BEGIN PUBLIC KEY-----/,/^-----END PUBLIC KEY-----/p' ../install.sh | cmp - internal/update/release.pub
 mkdir "$work/bin"
@@ -231,6 +231,79 @@ unset installer
 test -s "$work/$area/running"
 finish_guarded
 
+# Without a service manager cron keeps one continuous process alive. This
+# starts it as cron does, and leaves nothing running after each switch.
+start_run() {
+    env -i HOME="$work/$area" PATH="$work/bin" "$name=$conf" "$entry" run > /dev/null 2>&1 &
+    for _ in {1..50}; do
+        if pgrep -f "^$entry run$" >/dev/null && ! flock -n "$1/machine.lock" true; then return 0; fi
+        sleep 0.1
+    done
+    return 1
+}
+running() { pgrep -f "^$entry run$" >/dev/null; }
+area=continuous
+linger=no
+name=WAAKR_MACHINE_CONFIG
+legacy_fixture
+entry="$work/$area/.local/lib/pingpong-machine/go/waakr-machine"
+run_install --migrate-go --cron-live --confirmed-slot "$(slot)"
+cron="$work/$area/cron"
+if grep -qE ' tick |\.phar' "$cron"; then exit 1; fi
+[ "$(grep -c ' run >/dev/null 2>&1$' "$cron")" = 1 ]
+[ "$(grep -c ' self-update ' "$cron")" = 1 ]
+grep -Fxq '@daily backup' "$cron"
+start_run "$work/$area/state"
+if env -i HOME="$work/$area" PATH="$work/bin" "$name=$conf" "$entry" run 2>"$work/second"; then exit 1; fi
+grep -Fq 'another machine agent holds the state lock' "$work/second"
+cp "$cron" "$work/once"
+run_install
+cmp "$cron" "$work/once"
+running
+run_install --check
+grep -Fxq 'Go runs 1' "$work/output"
+grep -Fxq 'Cron runs 1' "$work/output"
+run_install --restore-php --confirmed-slot "$(( $(date +%s) / 60 ))"
+if running; then exit 1; fi
+cmp "$cron" "$work/$area/original"
+
+# It can change to and from minute reports and move on to a service.
+run_install --migrate-go --cron --confirmed-slot "$(slot)"
+run_install --go --cron-live
+start_run "$work/$area/state"
+run_install --go --cron
+if running; then exit 1; fi
+[ "$(grep -c ' tick ' "$cron")" = 1 ]
+if grep -q ' run ' "$cron"; then exit 1; fi
+run_install --go --cron-live
+start_run "$work/$area/state"
+linger=yes
+run_install --go --service
+if running; then exit 1; fi
+test -s "$work/$area/running"
+if grep -qE ' tick | run |Temporary' "$cron"; then exit 1; fi
+reject --go --cron-live
+
+# An interrupted stop leaves the minute tick in charge, and a retry works.
+area=half-stopped
+linger=no
+legacy_fixture
+cron="$work/$area/cron"
+entry="$work/$area/.local/lib/pingpong-machine/go/waakr-machine"
+run_install --migrate-go --cron-live --confirmed-slot "$(slot)"
+start_run "$work/$area/state"
+installer="$work/stop.sh"
+sed '/^    for pid in .*ENTRY run/i\    trap - EXIT; exit 81' "$work/install.sh" > "$installer"
+reject --restore-php --confirmed-slot "$(( $(date +%s) / 60 ))"
+unset installer
+running
+[ "$(grep -c ' tick ' "$cron")" = 1 ]
+if grep -q ' run ' "$cron"; then exit 1; fi
+pkill -f "^$entry run$"
+run_install --restore-php --confirmed-slot "$(slot)"
+cmp "$cron" "$work/$area/original"
+linger=yes
+
 # Losing the confirmed minute during drain must leave PHP scheduled.
 area=late
 legacy_fixture
@@ -271,4 +344,4 @@ printf 'changed' >> "$work/release/waakr-machine.manifest"
 reject --migrate-go --confirmed-slot "$(( $(date +%s) / 60 ))"
 cmp "$work/$area/cron" "$work/$area/original"
 cmp "$conf" "$work/$area/before.json"
-printf 'Installer, migration, reinstallation, conflict, failed service, rollback and signature checks passed.\n'
+printf 'Installer, migration, reinstallation, continuous cron, conflict, failed service, rollback and signature checks passed.\n'

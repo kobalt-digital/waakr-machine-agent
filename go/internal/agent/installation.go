@@ -179,7 +179,7 @@ func schedulerInfo(c Config, w io.Writer) error {
 			contents = string(raw)
 		}
 	}
-	ticks, updates := 0, 0
+	ticks, runs, updates := 0, 0, 0
 	for line := range strings.SplitSeq(contents, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
@@ -191,13 +191,15 @@ func schedulerInfo(c Config, w io.Writer) error {
 			switch word {
 			case "tick":
 				ticks++
+			case "run":
+				runs++
 			case "self-update":
 				updates++
 			}
 		}
 	}
-	fmt.Fprintf(w, "Cron ticks %d\nDaily updates %d\n", ticks, updates)
-	if ticks > 1 || updates > 1 {
+	fmt.Fprintf(w, "Cron ticks %d\nCron runs %d\nDaily updates %d\n", ticks, runs, updates)
+	if ticks+runs > 1 || updates > 1 {
 		return errors.New("multiple machine schedules found")
 	}
 	return nil

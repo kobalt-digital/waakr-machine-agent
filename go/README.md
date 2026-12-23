@@ -30,7 +30,8 @@ or unknown schedule before continuing. Leave paused, disabled, custom and
 unmanaged installations alone. Inspect the host if the command cannot
 account for a scheduler. On a user installation, confirm that a user
 service survives logout and boot. Without a persistent process manager
-choose `--cron`. No extra privileges are necessary.
+choose `--cron-live` if the host allows a continuous process, or `--cron`
+if it only allows scheduled jobs. No extra privileges are necessary.
 
 ## Install or replace
 
@@ -52,7 +53,11 @@ the local clock does not prove delivery. Choose one scheduler.
 bash machine/install.sh --migrate-go --confirmed-slot "$confirmed_slot" --service
 ```
 
-Use `--cron` instead of `--service` on a host limited to scheduled jobs.
+Use `--cron-live` instead of `--service` on a host without a persistent
+service manager. Cron then starts `run` every minute. The state lock turns
+away each extra start, so one process stays and cron replaces it within a
+minute after a stop, an update or a reboot. Use `--cron` on a host limited
+to scheduled jobs.
 The installer preserves the old configuration, PHAR and owned cron lines
 in `.before-go` under the installation library. It waits for PHP to finish,
 saves `state.before-go.json` in the original state directory and reserves
@@ -83,7 +88,7 @@ with the active configuration in its environment.
 | --- | --- |
 | `doctor` | Check state access, Linux counters, schedules, last receipt and live connection |
 | `version` | Show the signed build version |
-| `run` | Start the managed service with a five minute memory buffer |
+| `run` | Keep running with a five minute memory buffer, under a service or `--cron-live` |
 | `tick` | Submit the current minute from cron |
 | `self-update` | Check the signed release and activate it with a health check |
 | `rollback` | Restore the previous verified Go build and skip the rejected release |
@@ -92,8 +97,9 @@ Use only the configured scheduler for `run` and `tick`. The lock and
 minute reservation reject a second sender. A service collects seconds
 locally, including while nobody is watching. Only a viewer triggers an
 upload of second readings. The live connection requires a separate short
-grant and can fail independently of minute reports. A cron installation
-has no continuous history. A service reset clears its volatile buffer.
+grant and can fail independently of minute reports. A `--cron` installation
+has no live readings and no continuous history. A restart clears the
+volatile buffer.
 
 ## Release and recovery
 
