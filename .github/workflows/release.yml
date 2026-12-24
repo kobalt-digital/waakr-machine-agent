@@ -1,0 +1,96 @@
+name: Release
+
+# Push a tag such as v1.2.3 on a commit of main. This tests, builds and signs
+# that commit, attaches the files to a draft and publishes it as the last step.
+# Servers install the newest published release, so they never see half of one.
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'kobalt-digital/waakr-machine-agent'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: machine-release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Accept only a version of a merged commit with release notes
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Tag a commit of main."; exit 1; }
+          awk -v heading="## $TAG" '/^## / { on = ($0 == heading || index($0, heading " ") == 1); next } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "::error::Add a section $TAG to CHANGELOG.md."; exit 1; }
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)" = false ]; then
+            echo "::error::$TAG is already published. A published release never changes."
+            exit 1
+          fi
+          newest="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // "v0.0.0"')"
+          if [ "$(printf '%s\n' "$newest" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+            echo "::error::$newest is newer than $TAG."
+            exit 1
+          fi
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test and build
+        run: |
+          set -euo pipefail
+          go mod verify
+          go vet ./...
+          go test -count=1 ./...
+          bash scripts/build.sh "${TAG#v}" "$RUNNER_TEMP/release"
+          test "$("$RUNNER_TEMP/release/waakr-machine-linux-amd64" version)" = "${TAG#v}"
+          cp install.sh "$RUNNER_TEMP/release/install.sh"
+          cd "$RUNNER_TEMP/release"
+          sha256sum install.sh > install.sh.sha256
+      - name: Sign and verify the manifest
+        env:
+          RELEASE_KEY: ${{ secrets.WAAKR_MACHINE_RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_KEY"
+          key="$RELEASE_KEY"
+          unset RELEASE_KEY
+          cd "$RUNNER_TEMP/release"
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$key") -in waakr-machine.manifest -out waakr-machine.manifest.sig
+          unset key
+          openssl pkeyutl -verify -rawin -pubin -inkey "$GITHUB_WORKSPACE/internal/update/release.pub" \
+            -in waakr-machine.manifest -sigfile waakr-machine.manifest.sig
+          sha256sum --check ./*.sha256
+      - name: Record which commit and workflow built these files
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release/waakr-machine-linux-amd64
+            ${{ runner.temp }}/release/waakr-machine-linux-arm64
+            ${{ runner.temp }}/release/install.sh
+      - name: Attach every file to a draft, then publish it
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/release"/*
+          attached="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
+          test "$attached" = "$(find "$RUNNER_TEMP/release" -type f | wc -l)"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

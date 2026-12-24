@@ -1,204 +1,116 @@
 # Waakr machine agent
 
-The [Go service and migration guide](go/README.md) covers the staged
-replacement, signed updates, live graphs and recovery. The commands below
-describe the current PHP installation until the signed installer is enabled
-in Waakr. Use the same installer generation for a reinstall.
+[![Tests](https://github.com/kobalt-digital/waakr-machine-agent/actions/workflows/test.yml/badge.svg)](https://github.com/kobalt-digital/waakr-machine-agent/actions/workflows/test.yml)
+[![Latest release](https://img.shields.io/github/v/release/kobalt-digital/waakr-machine-agent?style=flat-square)](https://github.com/kobalt-digital/waakr-machine-agent/releases/latest)
 
-One small program per machine that tells Waakr how the machine itself is
-doing: its load, memory, CPU, disk and pending updates, and which Unix user
-runs the processes that keep it busy. It runs outside every Laravel app, from cron, as one PHP archive with
-nothing else to install: no Composer, no vendor directory. It needs PHP 8.2
-or newer on the command line.
+A small program that tells [Waakr](https://waakr.com) how a Linux server is doing: load, memory, disks, waiting updates and which account keeps it busy. You install it once per server.
 
-The Laravel agent in this repository reports one app. The machine agent
-reports the machine those apps share, once, however many apps run on it, so
-the Laravel agent leaves the machine out of its ticks (except inside an ECS
-task, which cannot run this).
+It is one file without dependencies, for amd64 and arm64. It opens no port, runs no commands for Waakr and does not run as root. You need a Waakr account to use it.
 
-## Installing
+> The first release from this repository is on its way. Until then the commands below do not work yet.
 
-Create a machine key on the server's page in Waakr. Download the installer
-from `api.waakr.com` and set the production measurement address with
-`WAAKR_URL`.
+## Installation
+
+Create a machine key in Waakr under **Servers**, **Add server**. Download the installer, read it, and run it:
 
 ```bash
-curl -fsSL https://api.waakr.com/server/install.sh | sudo WAAKR_URL=https://ping.waakr.com WAAKR_KEY=waakr_machine_... bash
+curl -fsSLO https://waakr.com/install.sh
+less install.sh
+WAAKR_KEY=waakr_machine_... sudo --preserve-env=WAAKR_KEY bash install.sh
 ```
 
-The agent appends `/api/machine/tick` to the base URL. Always supply the
-intended URL when using the hosted installer for a test or custom instance.
+It is the file [install.sh](install.sh) of this repository, unchanged. Or do it in one line:
 
-When you run [install.sh](install.sh) directly, a new installation only
-needs `WAAKR_KEY`. It defaults to `https://ping.waakr.com`. An explicit
-`--url` takes precedence over `WAAKR_URL`, then `PINGPONG_URL`. On a
-reinstall without any of these, the script keeps the existing URL, mode
-and state directory. A missing URL in an existing configuration requires
-an explicit destination.
+```bash
+curl -fsSL https://waakr.com/install.sh | WAAKR_KEY=waakr_machine_... sudo --preserve-env=WAAKR_KEY bash
+```
 
-To change only the destination, set `url` to `https://ping.waakr.com` in
-the active config file. The next cron run reads it. Leave the key, state
-and cron entries in place.
+The server shows its first readings within a minute or two. The script needs `curl` and OpenSSL 3, which Debian 12, Ubuntu 22.04, RHEL 9 and later have. The key goes along as an environment variable, so other accounts on the server cannot read it in the process list. `sudo` can still write it to the system log, which root and the groups for reading logs can see. To avoid that, open a root shell first (`sudo -i`) and run the command there without `sudo --preserve-env=WAAKR_KEY`.
 
-New installs use the `waakr-machine` paths below. A machine that already has
-`pingpong-machine` paths, such as `/etc/pingpong-machine/config.json`, keeps
-them when you run the installer again.
-Check the cron entry for a config path override before editing either file.
+On shared hosting you leave out `sudo --preserve-env=WAAKR_KEY`. The agent then installs in your home directory and reports only what your account can see. See [operating the agent](docs/operating.md) for hosts without services, firewalls and other options.
 
-**As root** (a Forge server) it installs for the whole machine:
+## What it puts on your server
 
 | What | Where |
-|---|---|
-| The phar (owned by `waakr-machine`) | `/usr/local/lib/waakr-machine/agent/waakr-machine.phar` |
-| The config (key and URL, 0640) | `/etc/waakr-machine/config.json` |
-| What it remembers between runs | `/var/lib/waakr-machine` |
-| Cron | `/etc/cron.d/waakr-machine`: `tick` every minute and `self-update` once a day, both as the system user `waakr-machine` |
-| The OOM collector (owned by root, only on a system with a systemd journal) | `/usr/local/lib/waakr-machine/collect-oom-kills`, every minute as `waakr-machine-journal` from the same cron file |
-| What the collector found | `/var/lib/waakr-machine-journal`, linked from `/etc/waakr-machine/oom-kills.jsonl` |
+| --- | --- |
+| The program | `/usr/local/lib/waakr-machine` |
+| The machine key and address, readable by root and the agent | `/etc/waakr-machine/config.json` |
+| What it remembers between reports | `/var/lib/waakr-machine` |
+| The lines about killed processes, on a server with a systemd journal | `/var/lib/waakr-machine-journal` |
+| The service | `/etc/systemd/system/waakr-machine.service` |
+| A daily update check, and the script below every minute | `/etc/cron.d/waakr-machine` |
 
-Only the installer needs root. After it, nothing of the agent runs as root.
-The agent and its updates run as the system user `waakr-machine`. It has no
-special rights: it can read only what every account on the machine can read.
+Only the installer needs root. It adds two system users that cannot log in:
 
-The kernel writes to the system journal which processes it killed for lack of
-memory. A second system user, `waakr-machine-journal`, may read that journal
-through the group `systemd-journal`. It runs one short shell script, the OOM
-collector, which copies only the lines about killed processes of the last 24
-hours to a file the agent can read. The script opens no connection, the agent
-cannot change it, and that user cannot read the machine key.
+* `waakr-machine` runs the agent. It can read only what every account on the server can read.
+* `waakr-machine-journal` may read the system journal. It runs one short script that copies the lines about processes the kernel killed for lack of memory, and nothing else. The agent cannot change the script and cannot read the journal itself. A server without a systemd journal does not get this user.
 
-Versions before 1.1.0 also installed a copy of `du` that could read every
-file, to measure the sites. Running the installer again removes it.
-
-**Without root** (shared hosting) it installs for you alone, in
-`~/.local/lib/waakr-machine`, `~/.config/waakr-machine` and your crontab.
-It then sees only your own processes (when `/proc` hides the others). Every user of a shared host can install one
-with the server's key; Waakr keeps them apart by Unix user under that
-server.
-
-Running the installer again replaces the key and the phar.
-
-For an existing system install, run the installer again as root with the
-same server key after updating Waakr and releasing the new agent. This adds
-the journal collector and its cron entry, and moves a collector that still
-runs as root to its own user. Nightly self-update only replaces
-the phar. On a system with `journalctl`, the collector exports recent kernel
-OOM kills and the agent reports them with its minute tick.
+Without root everything goes in `~/.local/lib/waakr-machine`, `~/.config/waakr-machine` and `~/.local/state/waakr-machine`, with your own crontab.
 
 ## What it sends
 
-**Every minute, a tick** to `POST /api/machine/tick`:
+Once a minute, to `https://ping.waakr.com`:
 
-- who sends it: the hostname, the machine id (`/etc/machine-id`), the operating
-  system, the kernel, the number of cores and the Unix user it runs as;
-- the machine: load, memory, CPU time, pressure stall information, and the
-  free space and inodes of `/` (of your home directory without root), read
-  exactly as the Laravel agent reads them;
-- every local disk (`disks`): each filesystem on a disk of the machine
-  (ext4, xfs, btrfs, zfs and the like) once, by its shortest mount point,
-  with its type, free space, size and inodes, at most 32. Memory filesystems,
-  overlays, snaps and network or FUSE mounts are left out. The filesystem
-  keeps these numbers itself, so reading them costs nothing however many
-  files a disk holds;
-- the host: uptime, the id the kernel gives this boot (a new one is a
-  reboot), a reboot it waits for, pending updates (Ubuntu's
-  update-notifier, else `apt list --upgradable`, so Debian too) and, while
-  there are any, the packages by name (`apt list --upgradable`, run again
-  only when apt's lists or the installed packages changed);
-- the Package changes: every install, upgrade, downgrade, removal and purge
-  dpkg logged in `/var/log/dpkg.log` since the last tick Waakr accepted,
-  with both versions, the time and who ran it (unattended upgrades or the
-  user apt names in `/var/log/apt/history.log`), at most 200 a tick. It keeps how far
-  Waakr took them, so a tick that does not get through sends them again,
-  and a rotated log loses no line. A first install starts at the end of the
-  log;
-- the kernel's OOM kills of the last 24 hours, at most 100: when, the name
-  and id of the process, its user id and its memory (`oom_kill_events`,
-  without root always empty);
-- how long earlier ticks did not get through and why (`connectivity`);
-- the processes per Unix user: how many, the CPU seconds they used since the
-  previous tick, their memory and swap, and their top 4 normalized process
-  groups with per-process count, CPU seconds and RSS memory (plus any
-  `watch_users` and `watch_processes` Waakr asks for, up to 128 users and
-  32 process groups per user). Kernel threads count as the user `kernel`.
-  Only the users that use the most, and those chosen in Waakr or tied to a
-  site there, are named: at most 14 a tick plus the chosen ones. There is no
-  list of the accounts on the machine.
+* **The server:** hostname, machine id, operating system, kernel and number of processors.
+* **How busy it is:** load, processor time, memory, swap, pressure, network and disk traffic, and the space on every local disk.
+* **Maintenance:** uptime, whether a reboot is needed, which updates wait, and which packages were installed, updated or removed, when and by which account.
+* **Processes per account:** how many, and their processor time and memory. Only for the busiest accounts, at most 14, and those someone follows in Waakr.
+* **Processes the kernel killed** for lack of memory in the last 24 hours, by name.
 
-Every key is described in [docs/payloads.md](../docs/payloads.md#machine-tick).
+When live readings are on for the server, the agent also keeps a connection open to `https://live.waakr.com`. It sends one reading a second there, only while someone has the graph open, and starts with those of the last five minutes.
 
-Command lines are only inspected locally to normalize `php-fpm: {pool}`,
-`php-fpm: master`, `php artisan <subcommand>`, `node <script>` and
-`python <script>` into stable group names; flags, inline code and secrets
-never leave the machine.
+### Names it sends
 
-Reading the process table costs about 45 microseconds a process (26 ms for
-600 processes); each process's `status` file, for its swap, is only read while
-the machine swaps.
+Some of this can say something about you or your customers:
 
-It never walks the files on a disk. Measuring every site and database with
-`du` did, once an hour, and on a server with millions of files that cost
-minutes of disk and CPU, so 1.1.0 stopped doing it.
+* the hostname, the names of the accounts, and the folders where disks are mounted;
+* a short name for each process. Usually that is the name of the program. For PHP, Node and Python it is the pool, the Artisan command or the file name of the script, such as `php-fpm: shop`, `php artisan queue:work` or `python invoice.py`, without the folder it is in.
 
-## Commands
+### What it does not send
+
+* The contents of your files, logs or databases, and environment variables.
+* A list of all accounts on your server.
+* The rest of a command line: options, their values, folders and code. The agent reads the command line on the server to find the names above. When it cannot tell a script from the value of an option, it sends only the name of the program.
+
+[What a minute report contains](docs/payload.md) lists every key, with an example.
+
+## Updates
+
+Once a day the agent looks for a new release in this repository. It installs a release only when the signature matches the key built into the agent and the checksum matches the file. If the new version does not get three reports through, the agent goes back to the previous one.
+
+### Checking a release yourself
+
+Every release is built by [a public workflow](.github/workflows/release.yml) from a commit on `main`. GitHub records which commit and workflow made each file:
 
 ```bash
-php waakr-machine.phar tick         # read and send; cron runs this every minute
-php waakr-machine.phar self-update  # replace the phar with the one of the newest release
-php waakr-machine.phar version
+gh attestation verify waakr-machine-linux-amd64 --repo kobalt-digital/waakr-machine-agent
 ```
 
-`WAAKR_MACHINE_CONFIG` points it at another config file.
+You can also build it yourself and compare. The build gives the same file every time, with the Go version in `go.mod`:
 
-Existing installations keep their `pingpong-machine` paths, Unix user and
-cron entry. The installer and Agent still accept the original `PINGPONG_*`
-variables. When both names are set, the Waakr value takes precedence.
-Releases supply the same binary and a matching checksum under both names.
+```bash
+git checkout v1.2.3
+bash scripts/build.sh 1.2.3 /tmp/waakr
+sha256sum /tmp/waakr/waakr-machine-linux-amd64
+```
 
 ## Removing it
 
-Run the installer with `--uninstall`, as the account that installed the
-agent. It needs no key and no PHP.
-
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/kobalt-digital/waakr-agent/main/machine/install.sh
-less install.sh
-sudo bash install.sh --uninstall
+curl -fsSL https://waakr.com/install.sh | sudo bash -s -- --uninstall
 ```
 
-It stops the agent, then deletes its cron jobs, its service, the program, the
-configuration with the key, the state and both system users. It
-prints each folder it deletes. Other lines in the same crontab stay. If you
-keep the configuration or the state in a folder of your own, it names that
-folder and leaves it in place.
+This stops the agent and deletes everything in the table above, including both system users. It needs no key. Leave out `sudo` if you installed without it. Then revoke the machine key in Waakr, or Waakr reports the server as silent.
 
-Revoke the machine key in Waakr afterwards. Until then Waakr reports the
-machine as silent.
+## Help and security
 
-## Building and releasing
+* Waakr customers get support through Waakr.
+* Found a bug? [Open an issue](https://github.com/kobalt-digital/waakr-machine-agent/issues).
+* Found a vulnerability? Report it privately, as described in [SECURITY.md](SECURITY.md).
+* Want to change something? Read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Rebuild and commit `dist/waakr-machine.phar` and its checksum whenever the
-agent or the shared `Host` class changes.
+Do you want to follow a Laravel app as well? The [Laravel Agent](https://docs.waakr.com/agent) reports its scheduler, queue and database.
 
-```bash
-php -d phar.readonly=0 machine/build.php
-```
+## License
 
-Tests compare the archive with the source files and start it under both
-release names. The release workflow also publishes `pingpong-machine.phar`
-and a checksum that names that file so older installers can verify it.
-
-Servers never take it from a branch. Publishing a GitHub release attaches the
-phar and its checksum of the tagged commit to it
-(`.github/workflows/attach-machine-agent.yml`), and `install.sh` and the
-nightly `self-update` take them from the newest release. A push to `main`
-therefore reaches no server until someone releases it. `Agent::VERSION` is
-the version of the release that ships it, so set it to the coming tag
-(without its `v`) and rebuild the phar before tagging: the workflow attaches
-nothing to a release whose tag differs, and servers keep the phar they have. Before a new phar
-replaces the old one it has to answer `version`, so one that does not start
-stays where it is and the old one keeps reporting.
-
-The Laravel agent is released from the same tags. It reaches an app only when
-that app updates its Composer dependencies, so a release can carry the
-machine agent without changing a single app.
+MIT. See [LICENSE.md](LICENSE.md). Built by [Kobalt Digital](https://kobaltdigital.nl).

@@ -1,0 +1,17 @@
+# Changelog
+
+This file records releases of the Waakr machine agent.
+
+## Unreleased
+
+* **A repository of its own.** The agent no longer shares its code and version with the Laravel Agent. Servers with v1.16.0 find new releases here by themselves.
+* **A shorter installer.** It says what it does before it does it, needs no PHP and stops before it changes anything when the machine key is missing.
+* **Releases anyone can check.** GitHub records which commit and workflow built each file. A release is only visible once all its files are there.
+* **Fewer details of a process.** The value of an option of Node or Python that the agent does not know, such as the file name after `--env-file-if-exists`, could end up in the name of a process. So could a folder or an argument that a program puts in its own name, as PM2 and npm do. Neither does any more. A process you follow under such a name, such as `npm run build`, is now called `npm`.
+* **The machine key stays out of the process list** during the installation, with the new command.
+* **Built with Go 1.27.5**, which fixes known vulnerabilities in Go 1.27.4 that a server or proxy could use to make the agent use more memory or processor time.
+* **The PHP version is gone.** It keeps reporting where it still runs, without updates. See [the former PHP agent](docs/operating.md#the-former-php-agent).
+
+## v1.16.0 and earlier
+
+These versions came from the repository of the Laravel Agent. Their notes are on [its releases page](https://github.com/kobalt-digital/waakr-agent/releases).
