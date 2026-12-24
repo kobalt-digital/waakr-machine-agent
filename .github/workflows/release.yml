@@ -16,7 +16,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Apart from the job that can sign, so the tool that makes the list never
+  # runs beside the key.
+  sbom:
+    if: github.repository == 'kobalt-digital/waakr-machine-agent'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: List what is in the program
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/syft.tar.gz" \
+            https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz
+          echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  $RUNNER_TEMP/syft.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/syft.tar.gz" --directory "$RUNNER_TEMP" syft
+          bash scripts/build.sh "${TAG#v}" "$RUNNER_TEMP/build"
+          "$RUNNER_TEMP/syft" scan "file:$RUNNER_TEMP/build/waakr-machine-linux-amd64" \
+            --source-name waakr-machine --source-version "${TAG#v}" --output "spdx-json=$RUNNER_TEMP/waakr-machine.spdx.json"
+          grep -q gorilla/websocket "$RUNNER_TEMP/waakr-machine.spdx.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/waakr-machine.spdx.json
+          if-no-files-found: error
+          # As long as a release can wait for its approval.
+          retention-days: 30
+
   release:
+    needs: sbom
     if: github.repository == 'kobalt-digital/waakr-machine-agent'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -78,6 +114,24 @@ jobs:
           openssl pkeyutl -verify -rawin -pubin -inkey "$GITHUB_WORKSPACE/internal/update/release.pub" \
             -in waakr-machine.manifest -sigfile waakr-machine.manifest.sig
           sha256sum --check ./*.sha256
+      # What the other job made stays apart until everything is signed, and
+      # only the one expected file goes along. It can never replace another.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom
+      - name: Add the list of what is in the program
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/sbom/waakr-machine.spdx.json"
+          test -f "$list"
+          test ! -L "$list"
+          cp --no-clobber "$list" "$RUNNER_TEMP/release/waakr-machine.spdx.json"
+          cmp "$list" "$RUNNER_TEMP/release/waakr-machine.spdx.json"
+          cd "$RUNNER_TEMP/release"
+          sha256sum --check ./*.sha256
+          openssl pkeyutl -verify -rawin -pubin -inkey "$GITHUB_WORKSPACE/internal/update/release.pub" \
+            -in waakr-machine.manifest -sigfile waakr-machine.manifest.sig
       - name: Record which commit and workflow built these files
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
@@ -85,6 +139,7 @@ jobs:
             ${{ runner.temp }}/release/waakr-machine-linux-amd64
             ${{ runner.temp }}/release/waakr-machine-linux-arm64
             ${{ runner.temp }}/release/install.sh
+            ${{ runner.temp }}/release/waakr-machine.spdx.json
       - name: Attach every file to a draft, then publish it
         run: |
           set -euo pipefail
