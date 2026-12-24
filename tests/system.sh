@@ -15,9 +15,19 @@ cat > /usr/local/bin/systemctl <<'STUB'
 set -eu
 case "$1" in
     daemon-reload) exit 0 ;;
-    enable) echo 1 > /run/mock-service ;;
+    enable|restart)
+        if [ "$1" = restart ]; then echo 1 >> /run/restarts; fi
+        [ "$1 $2" != "enable --now" ] || shift
+        [ ! -e /run/refuse ] || { rm -f /run/mock-service; exit 1; }
+        # Some containers refuse what the protection needs.
+        if [ -e /run/no-namespaces ] && grep -q '^ProtectSystem=' "/etc/systemd/system/$2"; then exit 1; fi
+        echo 1 > /run/mock-service ;;
     disable) rm -f /run/mock-service ;;
-    show) if [ -s /run/mock-service ]; then echo active; else echo inactive; fi ;;
+    show)
+        # Between two attempts of a service that keeps crashing there is no
+        # process, and right after one starts it still counts as active.
+        if [ -e /run/crashing ] && grep -q '^ProtectSystem=' "/etc/systemd/system/$2"; then echo 0
+        elif [ -s /run/mock-service ]; then echo active; else echo inactive; fi ;;
     is-active) [ "$3" = cron.service ] || [ -s /run/mock-service ] ;;
     *) exit 2 ;;
 esac
@@ -69,6 +79,88 @@ test "$(grep -c ' self-update ' "$cron")" = 1
 grep -Fxq "User=$name" "/etc/systemd/system/$name.service"
 if grep -q ' tick ' "$cron"; then exit 1; fi
 runuser -u "$name" -- "/usr/local/lib/$name/go/waakr-machine" doctor
+
+# The service of before v1.17.0 is replaced by the protected one, a changed
+# one is left alone, and a machine without namespaces keeps the former one.
+unit="/etc/systemd/system/$name.service"
+grep -Fxq 'ProtectSystem=strict' "$unit"
+grep -Fxq "ReadWritePaths=/var/lib/$name /tmp" "$unit"
+cp "$unit" /tmp/protected
+sed -e '/^NoNewPrivileges/,/^\[Install\]/{/^NoNewPrivileges/!{/^\[Install\]/!{/^$/!d}}}' -e 's/^Type=exec/Type=simple/' /tmp/protected > /tmp/former
+cp /tmp/former "$unit"
+run_install
+cmp "$unit" /tmp/protected
+echo '# mine' >> "$unit"
+if run_install 2>/tmp/refused; then exit 1; fi
+grep -Fq 'systemctl edit' /tmp/refused
+grep -Fxq '# mine' "$unit"
+run_install --service
+cmp "$unit" /tmp/protected
+grep -Fxq '# mine' "/usr/local/lib/$name/service.before"
+cp /tmp/former "$unit"
+touch /run/no-namespaces
+run_install 2>/tmp/without
+grep -Fq 'It runs without' /tmp/without
+cmp "$unit" /tmp/former
+test -s /run/mock-service
+mv /run/no-namespaces /run/namespaces
+run_install
+cmp "$unit" /tmp/protected
+# A copy is only kept of what someone wrote, also after more runs.
+grep -Fxq '# mine' "/usr/local/lib/$name/service.before"
+
+# Whatever happens while the service is replaced, something reports: the
+# service, or the tick that cron keeps meanwhile. A second run finishes it.
+finished() {
+    run_install
+    cmp "$unit" /tmp/protected
+    test -s /run/mock-service
+    if grep -qE ' tick |Temporary' "$cron"; then exit 1; fi
+}
+for step in 'daemon-reload$/i' 'start_service || fail/i'; do
+    cp /tmp/former "$unit"
+    case "$step" in
+        daemon*) sed '/^write_service() {/,/^}/{/daemon-reload$/i\    trap - EXIT; exit 81
+}' /install.sh > /tmp/interrupted.sh ;;
+        *) sed '/^        start_service || fail/i\        trap - EXIT; exit 81' /install.sh > /tmp/interrupted.sh ;;
+    esac
+    if cmp -s /tmp/interrupted.sh /install.sh; then exit 1; fi
+    if PATH=/usr/local/bin:/usr/bin:/bin bash /tmp/interrupted.sh; then exit 1; fi
+    grep -q ' tick ' "$cron"
+    : > /run/restarts
+    finished
+    test -s /run/restarts
+done
+# A service that starts and crashes, again and again, does not run.
+touch /run/crashing
+printf '#!/bin/sh\n' > /usr/local/bin/sleep
+chmod 0755 /usr/local/bin/sleep
+cp /tmp/former "$unit"
+run_install 2>/tmp/without
+grep -Fq 'It runs without' /tmp/without
+cmp "$unit" /tmp/former
+mv /run/crashing /run/steady
+mv /usr/local/bin/sleep /tmp/sleep
+finished
+# When even the former service does not come back, cron keeps reporting.
+cp /tmp/former "$unit"
+touch /run/refuse
+if run_install 2>/dev/null; then exit 1; fi
+cmp "$unit" /tmp/former
+grep -q ' tick ' "$cron"
+mv /run/refuse /run/accept
+finished
+
+# Another state folder: the service may write there after --service.
+sed -i "s|{|{\"state_dir\": \"/srv/waakr/state\",|" "$conf"
+if run_install 2>/dev/null; then exit 1; fi
+rm /run/mock-service
+run_install --service
+grep -Fxq 'ReadWritePaths=/srv/waakr/state /tmp' "$unit"
+test "$(stat -c '%U:%a' /srv/waakr/state)" = "$name:750"
+cp /tmp/config "$conf"
+run_install --service
+cmp "$unit" /tmp/protected
 
 # Another job in our cron file belongs to the operator and stays.
 echo '0 3 * * * root /usr/local/bin/backup' >> "$cron"
