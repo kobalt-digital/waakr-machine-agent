@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,7 +31,8 @@ func execute(ctx context.Context, cmd string) error {
 		fmt.Println(agent.Version)
 		return nil
 	case "configure", "rotate-key":
-		return agent.Configure(os.Getenv("WAAKR_MACHINE_CONFIG"), os.Getenv("WAAKR_INSTALL_MODE"), os.Getenv("WAAKR_KEY"), os.Getenv("WAAKR_URL"), cmd == "rotate-key")
+		skip := strings.FieldsFunc(os.Getenv("WAAKR_SKIP"), func(r rune) bool { return r == ',' || r == ' ' })
+		return agent.Configure(os.Getenv("WAAKR_MACHINE_CONFIG"), os.Getenv("WAAKR_INSTALL_MODE"), os.Getenv("WAAKR_KEY"), os.Getenv("WAAKR_URL"), skip, os.Getenv("WAAKR_UPDATES") != "off", cmd == "rotate-key")
 	case "install-release":
 		return update.Install(ctx, os.Getenv("WAAKR_INSTALL_ROOT"), os.Getenv("WAAKR_RELEASE_DIR"))
 	}
@@ -43,21 +45,36 @@ func execute(ctx context.Context, cmd string) error {
 		return agent.Doctor(c, os.Stdout)
 	case "run", "tick":
 		return agent.NewRunner().Run(ctx, c, cmd == "tick")
-	case "self-update", "rollback":
-		m, err := update.Installed(os.Args[0])
-		if err != nil {
-			return err
+	case "self-update", "update", "rollback":
+		// Cron runs self-update. The owner can always run update by hand.
+		if cmd == "self-update" && !c.AutomaticUpdates() {
+			fmt.Printf("Automatic updates are off in %s. The command update installs a new version.\n", c.File)
+			return nil
 		}
+		m, err := update.Installed(os.Args[0])
 		if cmd == "rollback" {
+			if err != nil {
+				return err
+			}
 			return m.Rollback(ctx)
 		}
-		return m.Upgrade(ctx, func(version string, at time.Time) bool { return agent.Healthy(c, version, at) })
+		if err == nil {
+			err = m.Upgrade(ctx, func(version string, at time.Time) bool { return agent.Healthy(c, version, at) })
+		}
+		// Root may not update, and must not leave a file the agent cannot read.
+		if os.Geteuid() == 0 {
+			return err
+		}
+		if unrecorded := agent.RecordUpdate(c, err); unrecorded != nil {
+			fmt.Fprintln(os.Stderr, "Could not record this for doctor:", unrecorded)
+		}
+		return err
 	default:
 		usage()
 	}
 	return nil
 }
 func usage() {
-	fmt.Fprintln(os.Stderr, "Usage: waakr-machine run|tick|doctor|version|self-update|rollback")
+	fmt.Fprintln(os.Stderr, "Usage: waakr-machine run|tick|doctor|version|update|self-update|rollback")
 	os.Exit(2)
 }

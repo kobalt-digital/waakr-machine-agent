@@ -24,6 +24,8 @@ The agent sends one JSON report a minute to `https://ping.waakr.com/api/machine/
 | `oom_kill_events` | array | Processes the kernel killed for lack of memory in the last 24 hours, at most 100: `at` (microseconds since 1970), `pid`, `process` (its name), `scope` (`host` or `cgroup`), `uid` and `rss_bytes`. Always empty in `user` mode |
 | `connectivity` | object or null | How long earlier reports did not get through: `unreachable_since`, `unreachable_until`, `failed_attempts` and `last_error`, a fixed word such as `dns` or `timeout`. `null` when the last one got through |
 
+The owner of the server can [leave parts out](operating.md#leaving-parts-out). Then `processes`, `host.package_changes`, `host.update_packages` and `host.reboot_packages` are `null`, `oom_kill_events` is empty and `live_capable` is `false`.
+
 ## `signals`
 
 A reading the machine does not offer is left out.

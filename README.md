@@ -72,11 +72,13 @@ Some of this can say something about you or your customers:
 * A list of all accounts on your server.
 * The rest of a command line: options, their values, folders and code. The agent reads the command line on the server to find the names above. When it cannot tell a script from the value of an option, it sends only the name of the program.
 
-[What a minute report contains](docs/payload.md) lists every key, with an example.
+You can leave out the processes, the package names, the killed processes and the live readings, before the first report too: see [leaving parts out](docs/operating.md#leaving-parts-out).
+
+[PRIVACY.md](PRIVACY.md) says for every field why it is sent, where it comes from and how long Waakr keeps it. [What a minute report contains](docs/payload.md) lists every key, with an example.
 
 ## Updates
 
-Once a day the agent looks for a new release in this repository. It installs a release only when the signature matches the key built into the agent and the checksum matches the file. If the new version does not get three reports through, the agent goes back to the previous one.
+Once a day the agent looks for a new release in this repository. It installs a release only when the signature matches the key built into the agent and the checksum matches the file. If the new version does not get three reports through, the agent goes back to the previous one. You can also [update by hand](docs/operating.md#updating-by-hand).
 
 ### Checking a release yourself
 

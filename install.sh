@@ -26,6 +26,8 @@
 #   --cron-live    let cron keep the agent running, for hosts without services
 #   --cron         let cron start it once a minute, without live readings
 #   --rotate-key   replace the machine key with the one in WAAKR_KEY
+#   --skip PARTS   never send these: processes, packages, killed_processes, live
+#   --no-updates   do not look for a new version every day
 #   --url URL      report to another Waakr than https://ping.waakr.com
 #   --key KEY      the machine key. Everyone on the machine can read it in the
 #                  process list meanwhile, so rather use WAAKR_KEY as above
@@ -51,7 +53,7 @@ fail() {
     exit 1
 }
 
-ACTION=install SCHEDULER=auto ROTATE=0
+ACTION=install SCHEDULER=auto ROTATE=0 SKIP="" UPDATES_OFF=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --check) ACTION=check; shift ;;
@@ -60,11 +62,17 @@ while [ $# -gt 0 ]; do
         --cron-live) SCHEDULER=cron-live; shift ;;
         --cron) SCHEDULER=cron; shift ;;
         --rotate-key) ROTATE=1; shift ;;
+        --skip)
+            [[ "${2:-}" == *[a-z]* ]] || fail "--skip needs one or more parts: processes, packages, killed_processes, live."
+            SKIP="${SKIP:+$SKIP,}$2"
+            shift 2 ;;
+        --no-updates) UPDATES_OFF=off; shift ;;
         --url) URL="${2:?--url needs a destination}"; shift 2 ;;
         --key) KEY="${2:?--key needs a machine key}"; shift 2 ;;
         *) fail "Unknown option $1" ;;
     esac
 done
+CHOSEN="$SCHEDULER"
 
 # Installations from before Waakr had its name keep their pingpong-machine
 # paths, so an update never leaves a second agent behind.
@@ -185,6 +193,8 @@ WAAKR_PUBLIC
 # matching lines, never the journal.
 install_oom() {
     OOM_CRON=""
+    # Nobody has to read the journal for something that is not sent.
+    if grep -q '"killed_processes"' "$CONF"; then return 0; fi
     if ! command -v journalctl >/dev/null || ! getent group systemd-journal >/dev/null; then return 0; fi
     local reader="$NAME-journal"
     id "$reader" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "/var/lib/$reader" \
@@ -283,16 +293,22 @@ split_cron() {
     if [ "$((TICKS + RUNS))" -gt 1 ] || [ "$UPDATES" -gt 1 ]; then fail "Conflicting machine schedules."; fi
 }
 
-write_service() {
-    local user="" target=default.target
+# The service, with everything it does not need taken away (protected), or
+# as it was before v1.17.0 and still is for one account (plain). It reads
+# /proc, the logs of apt and dpkg and the size of each disk, and writes only
+# its own state. `apt list` needs /tmp, where every account may write. A
+# private one would hide a disk mounted below it. Updates run from cron.
+service_unit() {
+    local user="" target=default.target type=simple
     if [ "$MODE" = system ]; then user="User=$NAME"; target=multi-user.target; fi
-    cat > "$TEMPORARY/service" <<UNIT
+    if [ "$1" = protected ]; then type="exec"; fi
+    cat <<UNIT
 [Unit]
 Description=Waakr machine agent
 After=network-online.target
 
 [Service]
-Type=simple
+Type=$type
 $user
 Environment=$CONFIG_VAR=$CONF
 ExecStart=$ENTRY run
@@ -301,22 +317,94 @@ RestartSec=2
 TimeoutStopSec=15
 UMask=0027
 NoNewPrivileges=yes
-
-[Install]
-WantedBy=$target
 UNIT
+    if [ "$1" = protected ]; then
+        cat <<UNIT
+ProtectSystem=strict
+ReadWritePaths=$WRITABLE /tmp
+ProtectHome=read-only
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UNIT
+    fi
+    printf '\n[Install]\nWantedBy=%s\n' "$target"
+}
+
+write_service() {
+    local wanted=protected
+    # The service manager of one account cannot take these rights away.
+    if [ "$MODE" = user ]; then wanted=plain; fi
+    service_unit plain > "$TEMPORARY/service.plain"
+    service_unit "$wanted" > "$TEMPORARY/service"
     mkdir -p "$SERVICE_DIR"
-    if [ -e "$SERVICE_DIR/$UNIT" ]; then
-        cmp -s "$TEMPORARY/service" "$SERVICE_DIR/$UNIT" || fail "An unknown service already uses this name."
-    else
+    if [ ! -e "$SERVICE_DIR/$UNIT" ]; then
         install -m 0644 "$TEMPORARY/service" "$SERVICE_DIR/$UNIT"
         NEW_UNIT=1
+    elif cmp -s "$TEMPORARY/service" "$SERVICE_DIR/$UNIT"; then
+        :
+    elif cmp -s "$TEMPORARY/service.plain" "$SERVICE_DIR/$UNIT" || [ "$CHOSEN" = service ]; then
+        cp "$SERVICE_DIR/$UNIT" "$TEMPORARY/service.previous"
+        if ! cmp -s "$TEMPORARY/service.plain" "$SERVICE_DIR/$UNIT"; then
+            install -m 0644 "$SERVICE_DIR/$UNIT" "$LIBRARY/service.before"
+        fi
+        # From here on cron reports whenever the service does not run.
+        if [ "$GUARDED" = 0 ]; then guard_service "$TEMPORARY/planned"; fi
+        CHANGED_UNIT=1
+        install -m 0644 "$TEMPORARY/service" "$SERVICE_DIR/$UNIT"
+    else
+        fail "$SERVICE_DIR/$UNIT differs from what this script writes. Move your changes to a drop-in (systemctl edit $UNIT) and run this again with --service, which replaces the file and keeps a copy in $LIBRARY/service.before."
     fi
     "${SYSTEMCTL[@]}" daemon-reload
 }
 
+# Whether the service keeps running: the same process, a second later. The
+# tick that cron starts meanwhile can hold the lock, up to 42 seconds when
+# collecting and sending are slow. systemd then tries again every two seconds,
+# and that must not look like a service that cannot run.
+service_runs() {
+    local pid="" now
+    for _ in {1..45}; do
+        now="$("${SYSTEMCTL[@]}" show "$UNIT" -p MainPID --value)" || return 1
+        if [ "$now" != 0 ] && [ "$now" = "$pid" ] && "${SYSTEMCTL[@]}" is-active --quiet "$UNIT"; then return 0; fi
+        pid="$now"
+        sleep 1
+    done
+    return 1
+}
+
+restart_service() {
+    # Failed starts of before must not count against this one.
+    "${SYSTEMCTL[@]}" reset-failed "$UNIT" 2>/dev/null || true
+    "${SYSTEMCTL[@]}" enable "$UNIT" && "${SYSTEMCTL[@]}" restart "$UNIT" && service_runs
+}
+
 start_service() {
-    "${SYSTEMCTL[@]}" enable --now "$UNIT" && "${SYSTEMCTL[@]}" is-active --quiet "$UNIT"
+    # An interrupted run can have left the service running as it was before.
+    if [ "$CHANGED_UNIT" = 1 ] || [ "$GUARDED" = 1 ]; then
+        restart_service && return 0
+    else
+        "${SYSTEMCTL[@]}" enable --now "$UNIT" && service_runs && return 0
+    fi
+    # A container can lack what the protection needs. Reporting matters more.
+    if cmp -s "$TEMPORARY/service.plain" "$SERVICE_DIR/$UNIT"; then return 1; fi
+    install -m 0644 "$TEMPORARY/service.plain" "$SERVICE_DIR/$UNIT"
+    "${SYSTEMCTL[@]}" daemon-reload
+    restart_service || return 1
+    echo "The service does not start with all its protection here, as in some containers. It runs without, still not as root." >&2
 }
 
 stop_service() {
@@ -331,6 +419,10 @@ cleanup() {
     trap - EXIT
     set +e
     if [ "$status" -ne 0 ]; then
+        if [ "$CHANGED_UNIT" = 1 ]; then
+            install -m 0644 "$TEMPORARY/service.previous" "$SERVICE_DIR/$UNIT" && "${SYSTEMCTL[@]}" daemon-reload \
+                && restart_service || safe=0
+        fi
         if [ "$NEW_UNIT" = 1 ]; then
             stop_service && rm -f "$SERVICE_DIR/$UNIT" && "${SYSTEMCTL[@]}" daemon-reload || safe=0
         fi
@@ -346,6 +438,8 @@ cleanup() {
             fi
         fi
     fi
+    # The choices of an earlier attempt stay when this one did not replace them.
+    if [ -f "$TEMPORARY/unfinished.json" ] && [ ! -e "$CONF" ]; then mv -f "$TEMPORARY/unfinished.json" "$CONF"; fi
     rm -rf "$TEMPORARY"
     exit "$status"
 }
@@ -371,8 +465,8 @@ choose_scheduler() {
     if [ -e "$SERVICE_DIR/$UNIT" ]; then
         grep -Fxq "ExecStart=$ENTRY run" "$SERVICE_DIR/$UNIT" || fail "Unknown machine service."
         if ! { [ "$SCHEDULER" = service ] && [ "$TICKS" = "$GUARDED" ] && [ "$RUNS" = 0 ]; }; then fail "Multiple active machine schedules."; fi
-        if [ "$ACTION" = install ] && [ "$GUARDED" = 0 ] && [ ! -f "$FRESH" ] && ! "${SYSTEMCTL[@]}" is-active --quiet "$UNIT"; then
-            fail "An inactive service needs a schedule review before activation."
+        if [ "$ACTION" = install ] && [ "$GUARDED" = 0 ] && [ ! -f "$FRESH" ] && [ "$CHOSEN" != service ] && ! "${SYSTEMCTL[@]}" is-active --quiet "$UNIT"; then
+            fail "The service $UNIT is stopped. Run this again with --service to start it."
         fi
     elif [ "$service_available" = 1 ] && "${SYSTEMCTL[@]}" is-active --quiet "$UNIT"; then
         fail "Another machine service is active."
@@ -409,7 +503,7 @@ wait_for_exit() {
     if [ "$MODE" = system ]; then uid="$(id -u "$NAME")"; else uid="$(id -u)"; fi
     command -v pgrep >/dev/null || fail "Cannot verify the previous machine process."
     for _ in {1..15}; do
-        if pgrep -u "$uid" -f "(^| )$process (run|tick|self-update|rollback)( |$)" >/dev/null; then
+        if pgrep -u "$uid" -f "(^| )$process (run|tick|update|self-update|rollback)( |$)" >/dev/null; then
             sleep 1
         else
             status=$?
@@ -459,7 +553,7 @@ guard_service() {
 }
 
 install_agent() {
-    local prefix="" minute address command=configure existing=0
+    local prefix="" minute address command=configure existing=0 replace=0
     [ ! -L "$ENTRY" ] || existing=1
     # Before anything on the machine changes.
     if [ "$ACTION" = install ] && [ "$existing" = 0 ] && [ ! -f "$CONF" ] && [ -z "$KEY" ]; then
@@ -467,7 +561,7 @@ install_agent() {
     fi
     umask 077
     TEMPORARY="$(mktemp -d)"
-    NEW_UNIT=0 REPLACED=0
+    NEW_UNIT=0 CHANGED_UNIT=0 REPLACED=0
     trap cleanup EXIT
     unset WAAKR_KEY PINGPONG_KEY
     if [ "$ACTION" != check ]; then
@@ -491,8 +585,8 @@ install_agent() {
         return 0
     fi
 
-    if [ "$existing" = 1 ] && [ "$((TICKS + RUNS))" = 0 ] && [ ! -e "$SERVICE_DIR/$UNIT" ] && [ ! -f "$FRESH" ]; then
-        fail "An inactive installation needs a schedule review before activation."
+    if [ "$existing" = 1 ] && [ "$((TICKS + RUNS))" = 0 ] && [ ! -e "$SERVICE_DIR/$UNIT" ] && [ ! -f "$FRESH" ] && [ "$CHOSEN" = auto ]; then
+        fail "The agent is installed, but nothing starts it. Run this again with --service, --cron-live or --cron."
     fi
     if [ "$existing" = 0 ] && [ -f "$CONF" ] && [ ! -f "$FRESH" ]; then
         fail "Found $CONF without an agent. Remove what is left with --uninstall, then install again."
@@ -500,12 +594,22 @@ install_agent() {
     if [ "$existing" = 1 ] && [ -n "${WAAKR_MACHINE_TAG:-}" ]; then
         fail "The agent is already installed, and WAAKR_MACHINE_TAG only chooses the version of a new installation."
     fi
+    if [ -f "$CONF" ] && [ -n "$SKIP$UPDATES_OFF" ] && { [ "$existing" = 1 ] || [ ! -f "$FRESH" ] || [ -z "$KEY" ]; }; then
+        fail "The agent already has its settings. Change skip and updates in $CONF instead."
+    fi
     if [ "$ROTATE" = 1 ]; then
         if [ "$existing" = 0 ] || [ -z "$KEY" ]; then fail "Rotation requires an installed agent and a key."; fi
         command=rotate-key
     elif [ "$existing" = 0 ] && [ -f "$CONF" ] && [ -n "$KEY" ]; then
-        # An installation that stopped halfway, tried again with another key.
-        command=rotate-key
+        # It stopped halfway before. Its choices stay, unless this run makes
+        # new ones, and what was left out is never sent by accident.
+        if [ -z "$SKIP$UPDATES_OFF$URL" ]; then
+            command=rotate-key
+        elif [ -z "$SKIP" ] && grep -q '"skip"' "$CONF"; then
+            fail "The earlier attempt left parts out. Give --skip again as well, or start over with --uninstall."
+        else
+            replace=1
+        fi
     fi
 
     if [ "$existing" = 0 ] || [ -n "$KEY" ]; then
@@ -518,8 +622,13 @@ install_agent() {
         else
             mkdir -p "$CONFIG" "$ROOT"
         fi
+        if [ "$replace" = 1 ]; then
+            mv -f "$CONF" "$TEMPORARY/unfinished.json"
+            echo "This replaces the settings of the attempt that did not finish. Give every option again, also --url and --no-updates."
+        fi
         if [ ! -f "$CONF" ]; then : > "$FRESH"; fi
-        WAAKR_MACHINE_CONFIG="$CONF" WAAKR_INSTALL_MODE="$MODE" WAAKR_KEY="$KEY" WAAKR_URL="$URL" "$VERIFIED" "$command"
+        WAAKR_MACHINE_CONFIG="$CONF" WAAKR_INSTALL_MODE="$MODE" WAAKR_KEY="$KEY" WAAKR_URL="$URL" \
+            WAAKR_SKIP="$SKIP" WAAKR_UPDATES="$UPDATES_OFF" "$VERIFIED" "$command"
         if [ "$existing" = 0 ]; then
             if [ "$MODE" = system ]; then
                 chown "root:$NAME" "$CONF"
@@ -527,6 +636,13 @@ install_agent() {
             fi
             as_agent "$VERIFIED" install-release
         fi
+    fi
+    if [ "$MODE" = system ]; then
+        # The configuration can name another folder for the state.
+        WRITABLE="$(sed -nE 's/.*"state_dir"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$CONF")"
+        WRITABLE="${WRITABLE//\\/}"
+        WRITABLE="${WRITABLE:-$STATE}"
+        if [ ! -d "$WRITABLE" ]; then install -d -m 0750 -o "$NAME" -g "$NAME" "$WRITABLE"; fi
     fi
     as_agent "$ENTRY" doctor
 
@@ -556,10 +672,12 @@ install_agent() {
         start_service || fail "Cannot verify the machine service started."
     fi
     keep_schedule
-    REPLACED=0 NEW_UNIT=0
+    REPLACED=0 NEW_UNIT=0 CHANGED_UNIT=0
     rm -f "$FRESH"
     if [ "$existing" = 1 ]; then
-        echo "The Waakr machine agent stays at version $(as_agent "$ENTRY" version). It looks for a new one by itself, once a day."
+        if grep -Eq '"updates"[[:space:]]*:[[:space:]]*false' "$CONF"; then address="Automatic updates are off."
+        else address="It looks for a new one by itself, once a day."; fi
+        echo "The Waakr machine agent stays at version $(as_agent "$ENTRY" version). $address"
         address="$(sed -nE 's/.*"url"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$CONF")"
         address="${address//\\/}"
         if [ -n "$URL" ] && [ "${URL%/}" != "${address%/}" ]; then
@@ -637,7 +755,7 @@ uninstall_processes() {
         return 0
     fi
     for _ in {1..15}; do
-        pids="$(pgrep -u "$(id -u "$ACCOUNT")" -f "(^| )$LIBRARY/[^ ]+ (run|tick|self-update|rollback)( |$)" || true)"
+        pids="$(pgrep -u "$(id -u "$ACCOUNT")" -f "(^| )$LIBRARY/[^ ]+ (run|tick|update|self-update|rollback)( |$)" || true)"
         [ -n "$pids" ] || return 0
         # shellcheck disable=SC2086 # One argument per process id.
         kill $pids 2>/dev/null || true

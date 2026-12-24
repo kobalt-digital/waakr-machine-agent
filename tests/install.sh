@@ -18,6 +18,17 @@ bash "$work/go/scripts/build.sh" 1.14.0 "$work/release"
 openssl pkeyutl -sign -inkey "$work/test.key" -rawin -in "$work/release/waakr-machine.manifest" -out "$work/release/waakr-machine.manifest.sig"
 rm "$work/test.key"
 
+# As root, in a container of its own beside the tests below.
+system=""
+if [ -n "${WAAKR_TEST_SYSTEM_IMAGE:-}" ]; then
+    docker run --rm --network none --pull=never --entrypoint /bin/bash \
+        --mount "type=bind,source=$work/release,target=/fixture,readonly" \
+        --mount "type=bind,source=$work/install.sh,target=/install.sh,readonly" \
+        --mount "type=bind,source=$PWD/tests/system.sh,target=/test-system.sh,readonly" \
+        "$WAAKR_TEST_SYSTEM_IMAGE" /test-system.sh > "$work/system" 2>&1 &
+    system=$!
+fi
+
 # Expose only the installer dependencies, excluding real schedulers.
 for tool in bash env id date uname cp mkdir rm chmod cat grep printf cmp timeout flock mktemp awk sha256sum openssl sleep pgrep install mv sed head; do
     ln -s "$(type -P "$tool")" "$work/bin/$tool"
@@ -46,7 +57,7 @@ set -eu
 [ "$1" = --user ]
 case "$2" in
     show-environment|daemon-reload) exit 0 ;;
-    enable)
+    enable|restart)
         [ "$FAULT" != refuse ] || exit 1
         echo 1 > "$HOME/running"
         [ "$FAULT" != unconfirmed-start ] ;;
@@ -138,6 +149,32 @@ reject
 grep -Fq 'Set WAAKR_KEY' "$work/denied"
 [ "$(ls -A "$work/$area")" = cron ]
 
+# The owner decides before the first report what is left out, and whether the
+# agent updates itself. Later that is a matter of the configuration.
+start_area choices
+run_install --cron --skip processes --skip killed_processes --no-updates
+python3 - "$work/$area/.config/waakr-machine/config.json" <<'CHECK'
+import json, sys
+config = json.load(open(sys.argv[1]))
+assert config["skip"] == ["processes", "killed_processes"] and config["updates"] is False, config
+CHECK
+grep -Fq 'Left out processes, killed_processes' "$work/output"
+entry="$work/$area/.local/lib/waakr-machine/go/waakr-machine"
+env -i HOME="$work/$area" PATH="$work/bin" "$entry" self-update | grep -Fq 'Automatic updates are off'
+test_key=""
+run_install
+grep -Fq 'Automatic updates are off.' "$work/output"
+reject --skip live
+grep -Fq 'already has its settings' "$work/denied"
+start_area nothing
+reject --cron --skip ,
+grep -Fq 'needs one or more parts' "$work/denied"
+start_area misspelt
+reject --cron --skip proceses
+grep -Fq 'unknown part "proceses"' "$work/denied"
+grep -Fxq '@daily backup' "$work/$area/cron"
+test ! -e "$work/$area/.config/waakr-machine/config.json"
+
 # An installation from before the rename keeps its paths.
 start_area former-name
 mkdir -p "$work/$area/.local/lib/pingpong-machine"
@@ -180,9 +217,44 @@ sed '/^        if \[ "$existing" = 0 \]; then$/i\        trap - EXIT; exit 81' "
 if cmp -s "$installer" "$work/install.sh"; then exit 1; fi
 reject --cron
 unset installer
+test_key=""
+reject --cron --skip live --no-updates
 test_key=fixture-credential-second
-run_install --cron
+run_install --cron --skip live
 grep -Fq '"key": "fixture-credential-second"' "$work/$area/.config/waakr-machine/config.json"
+grep -Fq 'Left out live' "$work/output"
+
+# What the first attempt left out stays out, whatever the second one says.
+start_area halfway-choices
+reject_halfway() {
+    installer="$work/halfway.sh"
+    reject "$@"
+    unset installer
+}
+reject_halfway --cron --skip processes --url https://own.example
+conf_file="$work/$area/.config/waakr-machine/config.json"
+grep -Fq processes "$conf_file"
+reject --cron --url https://other.example
+grep -Fq 'Give --skip again' "$work/denied"
+reject --cron --skip proceses
+run_install --cron
+grep -Fq 'Left out processes' "$work/output"
+grep -Fq '"url": "https://own.example"' "$conf_file"
+start_area halfway-replaced
+reject_halfway --cron --skip processes
+run_install --cron --skip live
+grep -Fq 'replaces the settings' "$work/output"
+grep -Fq 'Left out live' "$work/output"
+
+# Once the program is there, a choice is never ignored without a word.
+start_area halfway-installed
+linger=yes
+fault=refuse
+reject --service
+fault=""
+reject --service --skip processes --no-updates
+grep -Fq 'already has its settings' "$work/denied"
+linger=no
 
 # Without OpenSSL 3 the reason is not a rejected signature.
 start_area former-openssl
@@ -326,9 +398,13 @@ fault=""
 run_install --service
 test -s "$work/$area/running"
 test "$(grep -c ' self-update ' "$work/$area/cron")" = 1
+# A service someone stopped stays stopped, unless it is asked for by name.
 : > "$work/$area/running"
-reject --service
+reject
+grep -Fq 'Run this again with --service' "$work/denied"
 test ! -s "$work/$area/running"
+run_install --service
+test -s "$work/$area/running"
 
 # Uninstalling stops what runs, removes only what the installer added and
 # finds nothing the second time.
@@ -380,12 +456,9 @@ test -s "$oldconf"
 grep -Fq "Left $oldconf in place" "$work/output"
 linger=yes
 
-if [ -n "${WAAKR_TEST_SYSTEM_IMAGE:-}" ]; then
-    docker run --rm --network none --pull=never --entrypoint /bin/bash \
-        --mount "type=bind,source=$work/release,target=/fixture,readonly" \
-        --mount "type=bind,source=$work/install.sh,target=/install.sh,readonly" \
-        --mount "type=bind,source=$PWD/tests/system.sh,target=/test-system.sh,readonly" \
-        "$WAAKR_TEST_SYSTEM_IMAGE" /test-system.sh
+if [ -n "$system" ]; then
+    if ! wait "$system"; then cat "$work/system" >&2; exit 1; fi
+    tail -n 1 "$work/system"
 fi
 
 if [ -n "${WAAKR_TEST_JOURNAL:-}" ]; then sudo CI=true bash "$PWD/tests/journal.sh" "$work"; fi

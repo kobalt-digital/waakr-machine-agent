@@ -14,7 +14,7 @@ bash tests/install.sh
 
 * Every pull request is also checked for known vulnerabilities, secrets, and mistakes in the shell scripts and workflows ([security.yml](.github/workflows/security.yml)).
 * Add a test for a change in behaviour, and a line to [CHANGELOG.md](CHANGELOG.md) when someone who runs the agent notices it.
-* A change to a report also changes [docs/payload.md](docs/payload.md) and [contract/tick-v1.json](contract/tick-v1.json).
+* A change to a report also changes [docs/payload.md](docs/payload.md), [PRIVACY.md](PRIVACY.md) and [contract/tick-v1.json](contract/tick-v1.json).
 * Think twice before sending something new. What the agent sends has to be needed by something in Waakr.
 * Never put a real key, hostname or customer name in code, tests or an issue.
 

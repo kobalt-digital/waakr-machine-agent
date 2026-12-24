@@ -12,7 +12,7 @@ Fixes go into the newest release. Servers update themselves within a day.
 
 ## How the agent is limited
 
-* It does not run as root and has no extra rights. The service sets `NoNewPrivileges`. The agent owns its own program file, so that it can update without root. Someone who takes over the agent can therefore replace it, but does not get more rights than the agent has.
+* It does not run as root and has no extra rights. As a system service it is also locked in by systemd: the whole file system is read only except its own state and `/tmp`, where every account may write, it has no capabilities, and it cannot load modules, change kernel settings or use other kinds of network connections than IP and local sockets. `systemd-analyze security waakr-machine` shows the details. In a container that does not support this, and in an installation without root, the service sets only `NoNewPrivileges`. The agent owns its own program file, so that it can update without root. Someone who takes over the agent can therefore replace it, but does not get more rights than the agent has.
 * It opens no port. It connects only to the configured Waakr address, the live host that belongs to it, and GitHub for updates.
 * No answer from Waakr can run a command, read a file or change a setting. [What Waakr can answer](docs/payload.md#what-waakr-can-answer) lists all of it.
 * A machine key belongs to one server. A key from **Add server** belongs to the first server that reports with it, and expires after a day when none does. Someone who has it can send false reports for that server, and see which accounts and processes are followed on it. It gives no access to anything else in Waakr. If a key leaks, rotate it in Waakr.
