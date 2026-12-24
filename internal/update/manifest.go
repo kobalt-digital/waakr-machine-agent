@@ -21,13 +21,23 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
 //go:embed release.pub
-var publicPEM []byte
+var releasePEM []byte
+
+// Releases up to v1.16.0 were signed in the repository this agent came from.
+// An installation has to check such a release before it updates from it or
+// goes back to it.
+//
+//go:embed former.pub
+var formerPEM []byte
+
+var publicPEM = slices.Concat(releasePEM, formerPEM)
 
 const (
 	baseURL       = "https://github.com/kobalt-digital/waakr-machine-agent/releases/latest/download"
@@ -59,15 +69,21 @@ func newer(next, old string) bool {
 	return false
 }
 
-func verify(raw, sig, key []byte, arch string) (manifest, error) {
-	invalid := errors.New("invalid signed machine release")
-	block, _ := pem.Decode(key)
-	if block == nil || block.Type != "PUBLIC KEY" {
-		return manifest{}, invalid
+// signed reports whether one of the keys signed the manifest.
+func signed(raw, sig, keys []byte) bool {
+	for block, rest := pem.Decode(keys); block != nil; block, rest = pem.Decode(rest) {
+		k, err := x509.ParsePKIXPublicKey(block.Bytes)
+		pub, ok := k.(ed25519.PublicKey)
+		if block.Type == "PUBLIC KEY" && err == nil && ok && ed25519.Verify(pub, raw, sig) {
+			return true
+		}
 	}
-	k, err := x509.ParsePKIXPublicKey(block.Bytes)
-	pub, ok := k.(ed25519.PublicKey)
-	if err != nil || !ok || !ed25519.Verify(pub, raw, sig) {
+	return false
+}
+
+func verify(raw, sig, keys []byte, arch string) (manifest, error) {
+	invalid := errors.New("invalid signed machine release")
+	if !signed(raw, sig, keys) {
 		return manifest{}, invalid
 	}
 	lines := strings.Split(string(raw), "\n")

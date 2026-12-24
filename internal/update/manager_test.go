@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -56,9 +57,15 @@ func TestOnlyAuthenticatedLinuxBuilds(t *testing.T) {
 		{unknown, assets[manifestFile], assets[signatureFile], "amd64"},
 		{pub, assets[manifestFile], assets[signatureFile][:63], "amd64"},
 		{pub, append(assets[manifestFile], '\n'), assets[signatureFile], "amd64"},
+		{nil, assets[manifestFile], assets[signatureFile], "amd64"},
 	} {
 		if _, e := verify(v.body, v.sig, v.key, v.arch); e == nil {
 			t.Fatal("invalid release accepted")
+		}
+	}
+	for _, trusted := range [][]byte{slices.Concat(pub, unknown), slices.Concat(unknown, pub)} {
+		if _, e := verify(assets[manifestFile], assets[signatureFile], trusted, "amd64"); e != nil {
+			t.Fatal("refused a release one of the keys signed")
 		}
 	}
 	if newer("1.2.3", "1.2.3") || newer("2.0.0-rc", "1.2.3") || !newer("1.10.0", "1.9.9") || newer("1.0.0", "2.0.0") {
@@ -99,11 +106,12 @@ func main(){if os.Args[1]=="version"{fmt.Println(%q)}else if os.Args[1]!="doctor
 
 func TestUpdateAndRecovery(t *testing.T) {
 	key, pub := keys(t)
+	nextKey, nextPub := keys(t)
 	root := t.TempDir()
 	current, next := executable(t, "1.14.0"), executable(t, "1.15.0")
 	assets := signedAssets(t, key, "1.14.0", current)
 	var downloadError error
-	m := &Manager{root: root, key: pub, check: probe, download: func(_ context.Context, name string, _ int64) ([]byte, error) { return assets[name], downloadError }}
+	m := &Manager{root: root, key: slices.Concat(pub, nextPub), check: probe, download: func(_ context.Context, name string, _ int64) ([]byte, error) { return assets[name], downloadError }}
 	ctx := t.Context()
 	version, e := m.stage(ctx, "")
 	if e != nil {
@@ -141,7 +149,8 @@ func TestUpdateAndRecovery(t *testing.T) {
 	assets = signedAssets(t, key, "1.15.0", next)
 	assets["waakr-machine-linux-"+runtime.GOARCH] = next[:len(next)-1]
 	reject()
-	assets = signedAssets(t, key, "1.15.0", next)
+	// Another key signs the next release. Going back still has to work.
+	assets = signedAssets(t, nextKey, "1.15.0", next)
 	if err := m.Upgrade(ctx, accepted); err != nil {
 		t.Fatal(err)
 	}
@@ -176,4 +185,17 @@ func TestUpdateAndRecovery(t *testing.T) {
 	}
 	defer lock.Close()
 	reject()
+}
+
+func TestBothReleaseKeysAreTrusted(t *testing.T) {
+	blocks := 0
+	for block, rest := pem.Decode(publicPEM); block != nil; block, rest = pem.Decode(rest) {
+		if _, err := x509.ParsePKIXPublicKey(block.Bytes); err != nil {
+			t.Fatal(err)
+		}
+		blocks++
+	}
+	if blocks != 2 {
+		t.Fatal("expected the key of each repository, got", blocks)
+	}
 }
