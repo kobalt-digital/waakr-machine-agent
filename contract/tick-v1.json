@@ -117,7 +117,12 @@
             "rss_bytes": 102400
         }
     ],
-    "connectivity": null,
+    "connectivity": {
+        "unreachable_since": "2026-12-21T10:08:00Z",
+        "unreachable_until": "2026-12-21T10:10:00Z",
+        "failed_attempts": 3,
+        "last_error": "dns"
+    },
     "tick_id": 29964132,
     "agent_runtime": "go",
     "live_capable": true,
@@ -135,6 +140,48 @@
             "max": 6144,
             "avg": 4096,
             "peak_at": 1797847878000
+        },
+        "load100": {
+            "count": 60,
+            "min": 42,
+            "max": 140,
+            "avg": 80.5,
+            "peak_at": 1797847870000
+        },
+        "swap": {
+            "count": 60,
+            "min": 4096,
+            "max": 4096,
+            "avg": 4096,
+            "peak_at": 1797847870000
+        },
+        "rx": {
+            "count": 60,
+            "min": 900,
+            "max": 52000,
+            "avg": 8100,
+            "peak_at": 1797847870000
+        },
+        "tx": {
+            "count": 60,
+            "min": 400,
+            "max": 21000,
+            "avg": 3300,
+            "peak_at": 1797847870000
+        },
+        "read": {
+            "count": 60,
+            "min": 0,
+            "max": 4096,
+            "avg": 512,
+            "peak_at": 1797847870000
+        },
+        "write": {
+            "count": 60,
+            "min": 0,
+            "max": 81920,
+            "avg": 6144,
+            "peak_at": 1797847870000
         }
     }
 }
