@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -84,12 +85,22 @@ func (r *Runner) maintain(ctx context.Context, c Config, h *History) {
 	}
 }
 
+// liveProxy is the proxy of the environment, when the live connection can use
+// it. It cannot speak TLS to a proxy, and then connects as if there is none.
+func liveProxy(req *http.Request) (*url.URL, error) {
+	proxy, err := http.ProxyFromEnvironment(req)
+	if err != nil || proxy == nil || proxy.Scheme == "http" || proxy.Scheme == "socks5" {
+		return proxy, err
+	}
+	return nil, nil
+}
+
 func (r *Runner) connect(ctx context.Context, c Config, h *History) error {
 	ticket, target, e := r.ticket(ctx, c)
 	if e != nil {
 		return e
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, Proxy: liveProxy}
 	ws, res, e := dialer.DialContext(ctx, target, nil)
 	if res != nil {
 		res.Body.Close()
