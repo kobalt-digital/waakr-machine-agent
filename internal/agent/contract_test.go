@@ -20,8 +20,8 @@ func put(t *testing.T, path, data string) {
 		t.Fatal(err)
 	}
 }
-func TestPHPContract(t *testing.T) {
-	b, e := os.ReadFile("../../../contract/linux.json")
+func TestLinuxReadingsContract(t *testing.T) {
+	b, e := os.ReadFile("../../contract/linux.json")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -38,7 +38,7 @@ func TestPHPContract(t *testing.T) {
 		t.Fatal(e)
 	}
 	if !reflect.DeepEqual(cpuTimes(f.Stat), f.CPU) || !reflect.DeepEqual(memory(f.Meminfo), f.Memory) || !reflect.DeepEqual(parseUpdates(f.Apt), f.Updates) {
-		t.Fatal("Linux readings differ from PHP")
+		t.Fatal("Linux readings differ from the contract")
 	}
 	for _, row := range f.Names {
 		if got := normalized(row[0], row[1]); got != row[2] {

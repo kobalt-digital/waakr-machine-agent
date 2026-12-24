@@ -1,4 +1,4 @@
-module github.com/kobalt-digital/waakr-agent/machine
+module github.com/kobalt-digital/waakr-machine-agent
 
 go 1.27
 

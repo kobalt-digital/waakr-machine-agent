@@ -30,7 +30,7 @@ import (
 var publicPEM []byte
 
 const (
-	baseURL       = "https://github.com/kobalt-digital/waakr-agent/releases/latest/download"
+	baseURL       = "https://github.com/kobalt-digital/waakr-machine-agent/releases/latest/download"
 	manifestFile  = "waakr-machine.manifest"
 	signatureFile = manifestFile + ".sig"
 	binaryName    = "waakr-machine"

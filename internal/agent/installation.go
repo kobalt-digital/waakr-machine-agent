@@ -9,14 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// Configure is an installer operation. Preserve the original file byte for
-// byte during migration. A different key requires an explicit rotation.
+// Configure is an installer operation. It writes a new configuration and
+// leaves an existing one as it is. A different key requires an explicit
+// rotation.
 func Configure(path, mode, key, url string, rotate bool) error {
 	if !filepath.IsAbs(path) || (mode != "user" && mode != "system") {
 		return errors.New("invalid installation path or mode")
@@ -102,57 +102,6 @@ func Configure(path, mode, key, url string, rotate bool) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
-}
-
-// The installer has stopped the previous scheduler and waited for the
-// current PHP tick. Reserve its slot before starting a replacement service.
-func MarkHandover(c Config, slot string) error {
-	at, err := strconv.ParseInt(slot, 10, 64)
-	if err != nil || time.Now().Unix()/60 != at {
-		return errors.New("the confirmed minute has passed, recheck receipt before switching")
-	}
-	lock, err := c.Lock()
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	state, err := LoadState(c.StateDir)
-	if err != nil {
-		return err
-	}
-	if get[int64](state, "go_sent_slot") > at {
-		return errors.New("a later minute is already reserved")
-	}
-	if data, readErr := os.ReadFile(filepath.Join(c.StateDir, "state.json")); readErr == nil {
-		if err := writeFile(filepath.Join(c.StateDir, "state.before-go.json"), data, 0600); err != nil {
-			return err
-		}
-	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
-	}
-	delete(state, "go_pending")
-	state.set("go_php_slot", at)
-	state.set("go_sent_slot", at)
-	return state.Save(c.StateDir)
-}
-
-// Only stop an active daemon after both Waakr and its atomically saved
-// local state confirm this minute. An immediate undo can use PHP's receipt.
-func ConfirmRestore(c Config, slot string) error {
-	at, err := strconv.ParseInt(slot, 10, 64)
-	if err != nil || time.Now().Unix()/60 != at {
-		return errors.New("confirm this minute before restoring PHP")
-	}
-	state, err := LoadState(c.StateDir)
-	if err != nil {
-		return err
-	}
-	last, _ := time.Parse(time.RFC3339, get[string](state, "go_last_recorded"))
-	if get[int64](state, "go_sent_slot") != at || state["go_pending"] != nil ||
-		(last.Unix()/60 != at && get[int64](state, "go_php_slot") != at) {
-		return errors.New("wait for a confirmed minute and a saved cursor before stopping the agent")
-	}
-	return nil
 }
 
 // A daily updater follows actual recorded receipts, including the first

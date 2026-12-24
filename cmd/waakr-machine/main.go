@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kobalt-digital/waakr-agent/machine/internal/agent"
-	"github.com/kobalt-digital/waakr-agent/machine/internal/update"
+	"github.com/kobalt-digital/waakr-machine-agent/internal/agent"
+	"github.com/kobalt-digital/waakr-machine-agent/internal/update"
 )
 
 func main() {
@@ -41,10 +41,6 @@ func execute(ctx context.Context, cmd string) error {
 	switch cmd {
 	case "doctor":
 		return agent.Doctor(c, os.Stdout)
-	case "confirm-restore":
-		return agent.ConfirmRestore(c, os.Getenv("WAAKR_CONFIRMED_SLOT"))
-	case "handover":
-		return agent.MarkHandover(c, os.Getenv("WAAKR_CONFIRMED_SLOT"))
 	case "run", "tick":
 		return agent.NewRunner().Run(ctx, c, cmd == "tick")
 	case "self-update", "rollback":

@@ -112,7 +112,7 @@ func (c Config) Lock() (*os.File, error) {
 	return f, nil
 }
 
-// Preserve keys written by other versions, including PHP's package log position.
+// Preserve keys written by other versions of the agent.
 type State map[string]json.RawMessage
 
 func LoadState(dir string) (State, error) {

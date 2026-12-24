@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -74,49 +73,18 @@ func TestRetriesRequireAReceiptFromTheSameInstallation(t *testing.T) {
 	}
 }
 
-func TestHandoverPreservesStateAndReservesOnlyTheConfirmedMinute(t *testing.T) {
+func TestAnUpdateIsHealthyAfterThreeRecordedMinutes(t *testing.T) {
 	dir := t.TempDir()
 	c := Config{Mode: "user", StateDir: dir}
-	original := `{"unknown":{"keep":true},"package_log":{"inode":7,"offset":99}}`
-	put(t, filepath.Join(dir, "state.json"), original)
-	if MarkHandover(c, "1") == nil {
-		t.Fatal("accepted a stale handover")
-	}
-	lock, err := c.Lock()
+	put(t, filepath.Join(dir, "state.json"), `{"unknown":{"keep":true},"package_log":{"inode":7,"offset":99}}`)
+	s, err := LoadState(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	slot := func() string { return strconv.FormatInt(time.Now().Unix()/60, 10) }
-	if MarkHandover(c, slot()) == nil {
-		t.Fatal("changed the schedule under a running process")
-	}
-	lock.Close()
-	confirmed := slot()
-	if err = MarkHandover(c, confirmed); err != nil {
-		t.Fatal(err)
-	}
-	if ConfirmRestore(c, confirmed) != nil || ConfirmRestore(c, "1") == nil {
-		t.Fatal("invalid confirmation for immediate PHP restoration")
-	}
-	s, err := LoadState(dir)
-	if err != nil || string(s["go_sent_slot"]) != confirmed || get[Cursor](s, "package_log").Offset != 99 || string(s["unknown"]) != `{"keep":true}` {
-		t.Fatal("lost migration state")
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "state.before-go.json"))
-	if err != nil || string(b) != original {
-		t.Fatal("missing original state")
-	}
 	if Healthy(c, Version, time.Now().Add(-time.Hour)) {
-		t.Fatal("a PHP receipt must not confirm Go")
-	}
-	delete(s, "go_php_slot")
-	if s.Save(dir) != nil || ConfirmRestore(c, confirmed) == nil {
-		t.Fatal("unconfirmed minute allowed a service stop")
+		t.Fatal("healthy without a recorded minute")
 	}
 	s.set("go_last_recorded", dateString(time.Now()))
-	if s.Save(dir) != nil || ConfirmRestore(c, confirmed) != nil {
-		t.Fatal("confirmed minute was refused")
-	}
 	s.set("go_last_version", Version)
 	for n := 1; n <= 3; n++ {
 		s.set("go_streak", n)
@@ -126,6 +94,10 @@ func TestHandoverPreservesStateAndReservesOnlyTheConfirmedMinute(t *testing.T) {
 		if Healthy(c, Version, time.Now().Add(-time.Minute)) != (n == 3) || Healthy(c, "different", time.Now().Add(-time.Minute)) || Healthy(c, Version, time.Now().Add(time.Hour)) {
 			t.Fatal("unsafe health check")
 		}
+	}
+	s, err = LoadState(dir)
+	if err != nil || get[Cursor](s, "package_log").Offset != 99 || string(s["unknown"]) != `{"keep":true}` {
+		t.Fatal("lost state another version wrote")
 	}
 }
 
