@@ -1,0 +1,25 @@
+name: Bug report
+description: The agent or its installer does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens, and what did you expect?
+      description: Leave out machine keys, hostnames and customer data.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: What does the installer say with --check?
+      description: Remove account names and paths you would rather not share.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Agent version, distribution and processor
+      placeholder: 1.17.0, Ubuntu 24.04, amd64
+    validations:
+      required: true

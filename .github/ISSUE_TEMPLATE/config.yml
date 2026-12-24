@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/kobalt-digital/waakr-machine-agent/security/advisories/new
+    about: Please report vulnerabilities privately, not in an issue.
+  - name: Waakr Agent for Laravel
+    url: https://github.com/kobalt-digital/waakr-agent/issues
+    about: Problems with the Composer package belong there.
