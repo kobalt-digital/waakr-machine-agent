@@ -6,7 +6,6 @@ import (
 	"os"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -48,12 +47,7 @@ func oom(path string, now time.Time) []OOM {
 			continue
 		}
 		number := func(i int) int64 { n, _ := strconv.ParseInt(m[i], 10, 64); return n }
-		name := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if r < 32 || r == 127 {
-				return -1
-			}
-			return r
-		}, m[3]))
+		name := program(m[3])
 		if name == "" {
 			name = "(unknown)"
 		}

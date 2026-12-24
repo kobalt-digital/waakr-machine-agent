@@ -34,8 +34,20 @@ func clean(s string) string {
 		return r
 	}, s), 64)
 }
+
+// program is the part of the kernel's name for a process that names the
+// program. A process can change that name, and Node, npm and PM2 put a
+// script, a folder or an argument behind it.
+func program(comm string) string {
+	comm = strings.TrimSpace(comm)
+	if end := strings.IndexAny(comm, " \t/"); end >= 0 {
+		comm = comm[:end]
+	}
+	return clean(strings.TrimSuffix(comm, ":"))
+}
+
 func normalized(comm, cmd string) string {
-	name := clean(comm)
+	name := program(comm)
 	line := strings.TrimSpace(strings.ReplaceAll(cmd, "\x00", " "))
 	var args []string
 	if strings.ContainsRune(cmd, 0) {
@@ -78,13 +90,13 @@ func normalized(comm, cmd string) string {
 		}
 	}
 	if binary == "node" {
-		return scriptName("node", "node", args, "ep", []string{"--eval", "--print"}, []string{"-r", "--require", "--import", "--loader", "--env-file", "--conditions", "-C", "--title"})
+		return scriptName("node", "node", args, "ci", []string{"-r", "--require", "--import", "--loader", "--env-file", "--conditions", "-C", "--title"}, []string{"--enable-source-maps", "--expose-gc", "--inspect", "--inspect-brk", "--no-deprecation", "--no-warnings", "--preserve-symlinks", "--trace-deprecation", "--trace-uncaught", "--trace-warnings", "--watch"})
 	}
 	if python.MatchString(binary) {
 		if name == "" {
 			name = "python"
 		}
-		return scriptName("python", name, args, "cm", []string{"--command"}, []string{"-W", "-X", "--check-hash-based-pycs"})
+		return scriptName("python", name, args, "bBdEiIOPqsSuvx", []string{"-Q", "-W", "-X", "--check-hash-based-pycs"}, nil)
 	}
 	if name == "" {
 		return "unknown"
@@ -93,17 +105,19 @@ func normalized(comm, cmd string) string {
 }
 
 // Only expose the script basename. In particular, never mistake an inline
-// program, an option value or a connection string for a script.
-func scriptName(prefix, fallback string, args []string, inline string, long, withValue []string) string {
-	flags := true
+// program, an option value or a connection string for a script. What follows
+// an option this does not know can be its value, so then the name stays that
+// of the program. letters are the short options without a value.
+func scriptName(prefix, fallback string, args []string, letters string, withValue, withoutValue []string) string {
+	options := true
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "-" {
 			return fallback
 		}
-		if flags && strings.HasPrefix(a, "-") {
+		if options && strings.HasPrefix(a, "-") {
 			if a == "--" {
-				flags = false
+				options = false
 				continue
 			}
 			if slices.Contains(withValue, a) {
@@ -111,11 +125,11 @@ func scriptName(prefix, fallback string, args []string, inline string, long, wit
 				continue
 			}
 			if strings.HasPrefix(a, "--") {
-				key, _, _ := strings.Cut(a, "=")
-				if slices.Contains(long, key) {
+				key, _, hasValue := strings.Cut(a, "=")
+				if slices.Contains([]string{"--eval", "--print", "--command"}, key) || !hasValue && !slices.Contains(withoutValue, key) {
 					return fallback
 				}
-			} else if !(len(a) > 2 && slices.Contains(withValue, a[:2])) && strings.ContainsAny(a, inline) {
+			} else if !(len(a) > 2 && slices.Contains(withValue, a[:2])) && strings.Trim(a[1:], letters) != "" {
 				return fallback
 			}
 			continue

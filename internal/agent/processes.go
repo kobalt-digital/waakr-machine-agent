@@ -166,7 +166,7 @@ func processTable(proc string, swap bool) ([]Process, bool) {
 				}
 			}
 		} else {
-			p.Name = normalized(p.Name, "")
+			p.Name = cmp.Or(clean(p.Name), "unknown")
 		}
 		all = append(all, p)
 	}
