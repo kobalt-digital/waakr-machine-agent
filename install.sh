@@ -26,6 +26,8 @@
 #   --cron-live    let cron keep the agent running, for hosts without services
 #   --cron         let cron start it once a minute, without live readings
 #   --rotate-key   replace the machine key with the one in WAAKR_KEY
+#   --skip PARTS   never send these: processes, packages, killed_processes, live
+#   --no-updates   do not look for a new version every day
 #   --url URL      report to another Waakr than https://ping.waakr.com
 #   --key KEY      the machine key. Everyone on the machine can read it in the
 #                  process list meanwhile, so rather use WAAKR_KEY as above
@@ -51,7 +53,7 @@ fail() {
     exit 1
 }
 
-ACTION=install SCHEDULER=auto ROTATE=0
+ACTION=install SCHEDULER=auto ROTATE=0 SKIP="" UPDATES_OFF=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --check) ACTION=check; shift ;;
@@ -60,6 +62,11 @@ while [ $# -gt 0 ]; do
         --cron-live) SCHEDULER=cron-live; shift ;;
         --cron) SCHEDULER=cron; shift ;;
         --rotate-key) ROTATE=1; shift ;;
+        --skip)
+            [[ "${2:-}" == *[a-z]* ]] || fail "--skip needs one or more parts: processes, packages, killed_processes, live."
+            SKIP="${SKIP:+$SKIP,}$2"
+            shift 2 ;;
+        --no-updates) UPDATES_OFF=off; shift ;;
         --url) URL="${2:?--url needs a destination}"; shift 2 ;;
         --key) KEY="${2:?--key needs a machine key}"; shift 2 ;;
         *) fail "Unknown option $1" ;;
@@ -186,6 +193,8 @@ WAAKR_PUBLIC
 # matching lines, never the journal.
 install_oom() {
     OOM_CRON=""
+    # Nobody has to read the journal for something that is not sent.
+    if grep -q '"killed_processes"' "$CONF"; then return 0; fi
     if ! command -v journalctl >/dev/null || ! getent group systemd-journal >/dev/null; then return 0; fi
     local reader="$NAME-journal"
     id "$reader" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "/var/lib/$reader" \
@@ -429,6 +438,8 @@ cleanup() {
             fi
         fi
     fi
+    # The choices of an earlier attempt stay when this one did not replace them.
+    if [ -f "$TEMPORARY/unfinished.json" ] && [ ! -e "$CONF" ]; then mv -f "$TEMPORARY/unfinished.json" "$CONF"; fi
     rm -rf "$TEMPORARY"
     exit "$status"
 }
@@ -492,7 +503,7 @@ wait_for_exit() {
     if [ "$MODE" = system ]; then uid="$(id -u "$NAME")"; else uid="$(id -u)"; fi
     command -v pgrep >/dev/null || fail "Cannot verify the previous machine process."
     for _ in {1..15}; do
-        if pgrep -u "$uid" -f "(^| )$process (run|tick|self-update|rollback)( |$)" >/dev/null; then
+        if pgrep -u "$uid" -f "(^| )$process (run|tick|update|self-update|rollback)( |$)" >/dev/null; then
             sleep 1
         else
             status=$?
@@ -542,7 +553,7 @@ guard_service() {
 }
 
 install_agent() {
-    local prefix="" minute address command=configure existing=0
+    local prefix="" minute address command=configure existing=0 replace=0
     [ ! -L "$ENTRY" ] || existing=1
     # Before anything on the machine changes.
     if [ "$ACTION" = install ] && [ "$existing" = 0 ] && [ ! -f "$CONF" ] && [ -z "$KEY" ]; then
@@ -583,12 +594,22 @@ install_agent() {
     if [ "$existing" = 1 ] && [ -n "${WAAKR_MACHINE_TAG:-}" ]; then
         fail "The agent is already installed, and WAAKR_MACHINE_TAG only chooses the version of a new installation."
     fi
+    if [ -f "$CONF" ] && [ -n "$SKIP$UPDATES_OFF" ] && { [ "$existing" = 1 ] || [ ! -f "$FRESH" ] || [ -z "$KEY" ]; }; then
+        fail "The agent already has its settings. Change skip and updates in $CONF instead."
+    fi
     if [ "$ROTATE" = 1 ]; then
         if [ "$existing" = 0 ] || [ -z "$KEY" ]; then fail "Rotation requires an installed agent and a key."; fi
         command=rotate-key
     elif [ "$existing" = 0 ] && [ -f "$CONF" ] && [ -n "$KEY" ]; then
-        # An installation that stopped halfway, tried again with another key.
-        command=rotate-key
+        # It stopped halfway before. Its choices stay, unless this run makes
+        # new ones, and what was left out is never sent by accident.
+        if [ -z "$SKIP$UPDATES_OFF$URL" ]; then
+            command=rotate-key
+        elif [ -z "$SKIP" ] && grep -q '"skip"' "$CONF"; then
+            fail "The earlier attempt left parts out. Give --skip again as well, or start over with --uninstall."
+        else
+            replace=1
+        fi
     fi
 
     if [ "$existing" = 0 ] || [ -n "$KEY" ]; then
@@ -601,8 +622,13 @@ install_agent() {
         else
             mkdir -p "$CONFIG" "$ROOT"
         fi
+        if [ "$replace" = 1 ]; then
+            mv -f "$CONF" "$TEMPORARY/unfinished.json"
+            echo "This replaces the settings of the attempt that did not finish. Give every option again, also --url and --no-updates."
+        fi
         if [ ! -f "$CONF" ]; then : > "$FRESH"; fi
-        WAAKR_MACHINE_CONFIG="$CONF" WAAKR_INSTALL_MODE="$MODE" WAAKR_KEY="$KEY" WAAKR_URL="$URL" "$VERIFIED" "$command"
+        WAAKR_MACHINE_CONFIG="$CONF" WAAKR_INSTALL_MODE="$MODE" WAAKR_KEY="$KEY" WAAKR_URL="$URL" \
+            WAAKR_SKIP="$SKIP" WAAKR_UPDATES="$UPDATES_OFF" "$VERIFIED" "$command"
         if [ "$existing" = 0 ]; then
             if [ "$MODE" = system ]; then
                 chown "root:$NAME" "$CONF"
@@ -649,7 +675,9 @@ install_agent() {
     REPLACED=0 NEW_UNIT=0 CHANGED_UNIT=0
     rm -f "$FRESH"
     if [ "$existing" = 1 ]; then
-        echo "The Waakr machine agent stays at version $(as_agent "$ENTRY" version). It looks for a new one by itself, once a day."
+        if grep -Eq '"updates"[[:space:]]*:[[:space:]]*false' "$CONF"; then address="Automatic updates are off."
+        else address="It looks for a new one by itself, once a day."; fi
+        echo "The Waakr machine agent stays at version $(as_agent "$ENTRY" version). $address"
         address="$(sed -nE 's/.*"url"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$CONF")"
         address="${address//\\/}"
         if [ -n "$URL" ] && [ "${URL%/}" != "${address%/}" ]; then
@@ -727,7 +755,7 @@ uninstall_processes() {
         return 0
     fi
     for _ in {1..15}; do
-        pids="$(pgrep -u "$(id -u "$ACCOUNT")" -f "(^| )$LIBRARY/[^ ]+ (run|tick|self-update|rollback)( |$)" || true)"
+        pids="$(pgrep -u "$(id -u "$ACCOUNT")" -f "(^| )$LIBRARY/[^ ]+ (run|tick|update|self-update|rollback)( |$)" || true)"
         [ -n "$pids" ] || return 0
         # shellcheck disable=SC2086 # One argument per process id.
         kill $pids 2>/dev/null || true

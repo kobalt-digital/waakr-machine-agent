@@ -17,7 +17,7 @@ import (
 // Configure is an installer operation. It writes a new configuration and
 // leaves an existing one as it is. A different key requires an explicit
 // rotation.
-func Configure(path, mode, key, url string, rotate bool) error {
+func Configure(path, mode, key, url string, skip []string, updates, rotate bool) error {
 	if !filepath.IsAbs(path) || (mode != "user" && mode != "system") {
 		return errors.New("invalid installation path or mode")
 	}
@@ -29,7 +29,14 @@ func Configure(path, mode, key, url string, rotate bool) error {
 		if url == "" {
 			url = "https://ping.waakr.com"
 		}
-		raw, err := json.MarshalIndent(map[string]string{"key": key, "url": url, "mode": mode}, "", "    ")
+		values := map[string]any{"key": key, "url": url, "mode": mode}
+		if len(skip) > 0 {
+			values["skip"] = skip
+		}
+		if !updates {
+			values["updates"] = false
+		}
+		raw, err := json.MarshalIndent(values, "", "    ")
 		if err != nil {
 			return err
 		}
@@ -102,6 +109,18 @@ func Configure(path, mode, key, url string, rotate bool) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+const updateStatus = "update-status"
+
+// RecordUpdate keeps how the last look for a new version ended, for doctor.
+// The daily job has nobody who reads what it prints.
+func RecordUpdate(c Config, result error) error {
+	line := dateString(time.Now()) + " ok"
+	if result != nil {
+		line = dateString(time.Now()) + " failed, " + limit(result.Error(), 300)
+	}
+	return writeFile(filepath.Join(c.StateDir, updateStatus), []byte(line+"\n"), 0600)
 }
 
 // A daily updater follows actual recorded receipts, including the first

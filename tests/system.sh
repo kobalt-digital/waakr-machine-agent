@@ -179,4 +179,11 @@ test -s /run/mock-service
 run_install --uninstall
 if find /etc /usr/local /var /run /home /root -name "*$name*" 2>/dev/null | grep .; then exit 1; fi
 if grep -q "$name" /etc/passwd /etc/group /etc/shadow; then exit 1; fi
+
+# Without the killed processes nothing here reads the journal.
+WAAKR_KEY=fixture-credential run_install --service --skip killed_processes
+test -s /run/mock-service
+if id "$name-journal" 2>/dev/null || grep -q journal "/etc/cron.d/$name"; then exit 1; fi
+test ! -e "/usr/local/lib/$name/collect-oom-kills"
+run_install --uninstall
 printf 'System accounts, former paths, OOM export, scheduler and removal passed.\n'
