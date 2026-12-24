@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Installs the agent on this machine, has the kernel kill a process and
 # checks who reads that. Only for a disposable machine with systemd and cron,
-# such as a CI runner. test-install.sh calls it with its folder.
+# such as a CI runner. install.sh in this folder calls it.
 set -euo pipefail
-work="${1:?pass the folder of test-install.sh}"
+work="${1:?pass the work folder of tests/install.sh}"
 [ "${CI:-}" = true ] || [ "${WAAKR_TEST_JOURNAL:-}" = 1 ] || { echo "This changes the machine it runs on." >&2; exit 1; }
 [ "$(id -u)" = 0 ]
 stubs="$(mktemp -d)"
@@ -20,7 +20,7 @@ export WAAKR_DIST=https://fixture.example
 systemd-run --quiet --wait -p MemoryMax=16M -p MemorySwapMax=0 tail /dev/zero || true
 journalctl --sync
 # A loopback address: this must never report to Waakr.
-PATH="$stubs:$PATH" WAAKR_KEY=fixture-credential WAAKR_URL=http://127.0.0.1:9 bash "$work/install.sh" --go --service
+PATH="$stubs:$PATH" WAAKR_KEY=fixture-credential WAAKR_URL=http://127.0.0.1:9 bash "$work/install.sh" --service
 kills=/etc/waakr-machine/oom-kills.jsonl
 runuser -u waakr-machine -- grep -q 'Killed process [0-9]* (tail)' "$kills"
 [ "$(stat -Lc '%U:%G:%a' "$kills")" = waakr-machine-journal:waakr-machine:640 ]
