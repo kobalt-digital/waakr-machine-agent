@@ -74,7 +74,7 @@ Some of this can say something about you or your customers:
 
 You can leave out the processes, the package names, the killed processes and the live readings, before the first report too: see [leaving parts out](docs/operating.md#leaving-parts-out).
 
-[What a minute report contains](docs/payload.md) lists every key, with an example.
+[PRIVACY.md](PRIVACY.md) says for every field why it is sent, where it comes from and how long Waakr keeps it. [What a minute report contains](docs/payload.md) lists every key, with an example.
 
 ## Updates
 
