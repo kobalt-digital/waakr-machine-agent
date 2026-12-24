@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -18,8 +19,31 @@ type Config struct {
 	Key      string `json:"key"`
 	Mode     string `json:"mode"`
 	StateDir string `json:"state_dir"`
-	File     string `json:"-"`
+	// Skip names the parts the owner of the machine leaves out of a report.
+	Skip []string `json:"skip"`
+	// Updates is false when the owner installs new versions by hand.
+	Updates *bool  `json:"updates"`
+	File    string `json:"-"`
+	// Unknown are the settings this version does not have. A misspelt one
+	// changes nothing, so doctor names them.
+	Unknown []string `json:"-"`
 }
+
+// The parts that can be left out. docs/operating.md explains each.
+const (
+	SkipProcesses = "processes"
+	SkipPackages  = "packages"
+	SkipKilled    = "killed_processes"
+	SkipLive      = "live"
+)
+
+var parts = []string{SkipProcesses, SkipPackages, SkipKilled, SkipLive}
+
+func (c Config) skips(part string) bool { return slices.Contains(c.Skip, part) }
+
+// AutomaticUpdates is what the daily job asks. The owner can still update by
+// hand when it is false.
+func (c Config) AutomaticUpdates() bool { return c.Updates == nil || *c.Updates }
 
 func ConfigFile(home string) string {
 	for _, name := range []string{"WAAKR_MACHINE_CONFIG", "PINGPONG_MACHINE_CONFIG"} {
@@ -52,8 +76,27 @@ func LoadConfig(file string) (Config, error) {
 		return Config{}, err
 	}
 	var c Config
-	if json.Unmarshal(raw, &c) != nil || strings.TrimSpace(c.Key) == "" || strings.ContainsAny(c.Key, "\r\n\t ") {
-		return Config{}, errors.New("invalid machine configuration")
+	var settings map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &settings); err == nil {
+		err = json.Unmarshal(raw, &c)
+	}
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid machine configuration: %w", err)
+	}
+	if strings.TrimSpace(c.Key) == "" || strings.ContainsAny(c.Key, "\r\n\t ") {
+		return Config{}, errors.New("invalid machine configuration: no usable key")
+	}
+	for name := range settings {
+		if !slices.Contains([]string{"url", "key", "mode", "state_dir", "skip", "updates"}, strings.ToLower(name)) {
+			c.Unknown = append(c.Unknown, name)
+		}
+	}
+	slices.Sort(c.Unknown)
+	// A misspelt part must not be sent while its owner believes it is not.
+	for _, part := range c.Skip {
+		if !slices.Contains(parts, part) {
+			return Config{}, fmt.Errorf("unknown part %q in skip, use %s", part, strings.Join(parts, ", "))
+		}
 	}
 	c.URL = strings.TrimRight(c.URL, "/")
 	u, err := url.Parse(c.URL)

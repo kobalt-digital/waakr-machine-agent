@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -58,6 +59,18 @@ func Doctor(c Config, w io.Writer) error {
 		}
 	}
 	fmt.Fprintf(w, "Version %s\nMode %s\nUser %s\nLast tick %s\nLive %s\n", Version, c.Mode, username(parseAccounts(read("/etc/passwd"))), get[string](s, "go_last_recorded"), live)
+	if len(c.Unknown) > 0 {
+		fmt.Fprintf(w, "Unknown settings %s\n", strings.Join(c.Unknown, ", "))
+	}
+	if len(c.Skip) > 0 {
+		fmt.Fprintf(w, "Left out %s\n", strings.Join(c.Skip, ", "))
+	}
+	if !c.AutomaticUpdates() {
+		fmt.Fprintln(w, "Automatic updates off")
+	}
+	if last := strings.TrimSpace(readLimit(filepath.Join(c.StateDir, updateStatus), 400)); last != "" {
+		fmt.Fprintf(w, "Last update check %s\n", last)
+	}
 	if get[bool](s, "package_history_incomplete") {
 		fmt.Fprintln(w, "Package history incomplete")
 	}
@@ -96,12 +109,14 @@ func (r *Runner) Run(ctx context.Context, c Config, once bool) error {
 	for ctx.Err() == nil {
 		current, e := LoadConfig(c.File)
 		if e != nil {
-			return errors.New("machine configuration unavailable")
+			return fmt.Errorf("machine configuration unavailable: %w", e)
 		}
 		if c.StateDir != current.StateDir {
 			return errors.New("state directory changed, restart required")
 		}
-		if history == nil || current.source() != c.source() {
+		// Who turns live readings on again does not send those of before.
+		restart := c.skips(SkipLive) && !current.skips(SkipLive)
+		if history == nil || current.source() != c.source() || restart {
 			if stopLive != nil {
 				stopLive()
 				stopLive = nil
@@ -109,12 +124,12 @@ func (r *Runner) Run(ctx context.Context, c Config, once bool) error {
 			if stopSampling != nil {
 				stopSampling()
 			}
-			c = current
 			sampleCtx, cancel := context.WithCancel(ctx)
 			stopSampling = cancel
 			history = NewHistory()
-			go history.sample(sampleCtx.Done(), c.Mode == "system")
+			go history.sample(sampleCtx.Done(), current.Mode == "system")
 		}
+		c = current
 		now := r.clock()
 		s, e := LoadState(c.StateDir)
 		if e != nil {
@@ -125,11 +140,12 @@ func (r *Runner) Run(ctx context.Context, c Config, once bool) error {
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 			}
-			if ack.Live && ack.Status == "recorded" && stopLive == nil {
+			live := ack.Live && !c.skips(SkipLive)
+			if live && ack.Status == "recorded" && stopLive == nil {
 				liveCtx, cancel := context.WithCancel(ctx)
 				stopLive = cancel
 				go r.maintain(liveCtx, c, history)
-			} else if (!ack.Live || err != nil) && stopLive != nil {
+			} else if (!live || err != nil) && stopLive != nil {
 				stopLive()
 				stopLive = nil
 				statusFile(c, "inactive")

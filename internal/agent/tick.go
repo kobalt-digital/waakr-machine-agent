@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -94,7 +95,9 @@ func collect(ctx context.Context, c Config, state State, now time.Time) collecti
 	body["signals"] = sig
 	mem, _ := sig["memory"].(map[string]int64)
 	up := uptime("/proc")
-	if processes, full := processTable("/proc", mem["swap_used_bytes"] > 0); processes != nil && up > 0 {
+	if c.skips(SkipProcesses) {
+		delete(state, "processes")
+	} else if processes, full := processTable("/proc", mem["swap_used_bytes"] > 0); processes != nil && up > 0 {
 		uids := make([]int, 0, len(processes))
 		for _, p := range processes {
 			if !p.Kernel && a.names[p.UID] == "" {
@@ -106,10 +109,29 @@ func collect(ctx context.Context, c Config, state State, now time.Time) collecti
 		body["processes"] = r
 		state.set("processes", snapshot)
 	}
-	if system {
-		body["oom_kill_events"] = oom(filepath.Join(filepath.Dir(c.File), "oom-kills.jsonl"), now)
+	// What the kernel killed until the first report with this on again stays
+	// on the machine, also when the agent stood still meanwhile.
+	if c.skips(SkipKilled) {
+		state.set("killed_off", true)
+	} else if get[bool](state, "killed_off") {
+		delete(state, "killed_off")
+		state.set("killed_from", now.UnixMicro())
+	}
+	if system && !c.skips(SkipKilled) {
+		from := get[int64](state, "killed_from")
+		events := oom(filepath.Join(filepath.Dir(c.File), "oom-kills.jsonl"), now)
+		body["oom_kill_events"] = slices.DeleteFunc(events, func(e OOM) bool { return e.At <= from })
 	}
 	facts := host(ctx, state, osInfo, up)
+	if c.skips(SkipPackages) {
+		// Forget the position in the log as well. What changes meanwhile is
+		// not sent later, when the owner turns this on again.
+		delete(state, "package_log")
+		facts["reboot_packages"] = nil
+		facts["update_packages"] = nil
+		body["host"] = facts
+		return collection{body: body, state: state}
+	}
 	changes, next, incomplete := readChanges("/var/log/dpkg.log", "/var/log/apt/history.log", get[*Cursor](state, "package_log"), time.Local)
 	facts["package_changes"] = changes
 	body["host"] = facts
@@ -214,6 +236,7 @@ type pendingTick struct {
 	Next    *Cursor
 	Version string
 	At      time.Time
+	Skip    []string
 }
 
 func due(s State, c Config, slot int64) bool {
@@ -228,6 +251,10 @@ func (r *Runner) prepare(ctx context.Context, c Config, s State, now time.Time, 
 	}
 	if get[int64](s, "go_sent_slot") == slot {
 		pending := get[pendingTick](s, "go_pending")
+		if !slices.Equal(pending.Skip, c.Skip) {
+			delete(s, "go_pending")
+			return pendingTick{}, errors.Join(errors.New("the parts to leave out changed, the next minute reports again"), s.Save(c.StateDir))
+		}
 		if pending.At.Unix()/60 != slot || !json.Valid(pending.Payload) {
 			return pendingTick{}, errors.New("invalid pending report")
 		}
@@ -240,7 +267,7 @@ func (r *Runner) prepare(ctx context.Context, c Config, s State, now time.Time, 
 	}
 	data.body["tick_id"] = slot
 	data.body["agent_runtime"] = "go"
-	data.body["live_capable"] = h != nil
+	data.body["live_capable"] = h != nil && !c.skips(SkipLive)
 	if h != nil {
 		if stats := h.summary(now); len(stats) > 0 {
 			data.body["machine_summary"] = stats
@@ -250,7 +277,7 @@ func (r *Runner) prepare(ctx context.Context, c Config, s State, now time.Time, 
 	if err != nil {
 		return pendingTick{}, err
 	}
-	pending := pendingTick{payload, data.next, Version, now}
+	pending := pendingTick{payload, data.next, Version, now, c.Skip}
 	s.set("go_sent_slot", slot)
 	s.set("package_history_incomplete", data.incomplete)
 	if get[string](s, "go_receipts_source") == c.source() {
