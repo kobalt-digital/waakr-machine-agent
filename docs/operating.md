@@ -53,9 +53,19 @@ sudo -u waakr-machine /usr/local/lib/waakr-machine/go/waakr-machine doctor
 | `rollback` | Goes back to the previous version and skips the one it leaves |
 | `run`, `tick` | Used by the service and by cron. Only one process can report at a time |
 
+## The service
+
+The installer writes `/etc/systemd/system/waakr-machine.service` and leaves a version you edited alone, unless you run it with `--service`. Put your own settings in a drop-in, which always stays:
+
+```bash
+sudo systemctl edit waakr-machine
+```
+
+Servers from before v1.17.0 get the stricter service when you run the installer again as root. The nightly update does not have the rights to change it.
+
 ## Settings
 
-`config.json` holds `key`, `url` and `mode`, and optionally `state_dir`. The agent reads it again every minute, so a new `key` or `url` works without a restart. A new `state_dir` needs one. In an installation without root, `WAAKR_MACHINE_CONFIG` can point to a file elsewhere. Give that variable to the installer as well.
+`config.json` holds `key`, `url` and `mode`, and optionally `state_dir`. The agent reads it again every minute, so a new `key` or `url` works without a restart. If the agent runs as a system service, run the installer with `--service` right after you change `state_dir`. Until then the service has no right to write there, so it stops. In an installation without root, `WAAKR_MACHINE_CONFIG` can point to a file elsewhere. Give that variable to the installer as well.
 
 ## When an update fails
 

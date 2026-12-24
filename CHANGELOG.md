@@ -9,6 +9,7 @@ This file records releases of the Waakr machine agent.
 * **Releases anyone can check.** GitHub records which commit and workflow built each file. A release is only visible once all its files are there.
 * **Fewer details of a process.** The value of an option of Node or Python that the agent does not know, such as the file name after `--env-file-if-exists`, could end up in the name of a process. So could a folder or an argument that a program puts in its own name, as PM2 and npm do. Neither does any more. A process you follow under such a name, such as `npm run build`, is now called `npm`.
 * **The machine key stays out of the process list** during the installation, with the new command.
+* **A stricter service.** systemd now keeps the agent from writing anywhere but in its own state and `/tmp`, and takes away every right it does not need. Run the installer again on a server that has the agent to get this.
 * **Built with Go 1.27.5**, which fixes known vulnerabilities in Go 1.27.4 that a server or proxy could use to make the agent use more memory or processor time.
 * **The PHP version is gone.** It keeps reporting where it still runs, without updates. See [the former PHP agent](docs/operating.md#the-former-php-agent).
 

@@ -18,6 +18,17 @@ bash "$work/go/scripts/build.sh" 1.14.0 "$work/release"
 openssl pkeyutl -sign -inkey "$work/test.key" -rawin -in "$work/release/waakr-machine.manifest" -out "$work/release/waakr-machine.manifest.sig"
 rm "$work/test.key"
 
+# As root, in a container of its own beside the tests below.
+system=""
+if [ -n "${WAAKR_TEST_SYSTEM_IMAGE:-}" ]; then
+    docker run --rm --network none --pull=never --entrypoint /bin/bash \
+        --mount "type=bind,source=$work/release,target=/fixture,readonly" \
+        --mount "type=bind,source=$work/install.sh,target=/install.sh,readonly" \
+        --mount "type=bind,source=$PWD/tests/system.sh,target=/test-system.sh,readonly" \
+        "$WAAKR_TEST_SYSTEM_IMAGE" /test-system.sh > "$work/system" 2>&1 &
+    system=$!
+fi
+
 # Expose only the installer dependencies, excluding real schedulers.
 for tool in bash env id date uname cp mkdir rm chmod cat grep printf cmp timeout flock mktemp awk sha256sum openssl sleep pgrep install mv sed head; do
     ln -s "$(type -P "$tool")" "$work/bin/$tool"
@@ -46,7 +57,7 @@ set -eu
 [ "$1" = --user ]
 case "$2" in
     show-environment|daemon-reload) exit 0 ;;
-    enable)
+    enable|restart)
         [ "$FAULT" != refuse ] || exit 1
         echo 1 > "$HOME/running"
         [ "$FAULT" != unconfirmed-start ] ;;
@@ -326,9 +337,13 @@ fault=""
 run_install --service
 test -s "$work/$area/running"
 test "$(grep -c ' self-update ' "$work/$area/cron")" = 1
+# A service someone stopped stays stopped, unless it is asked for by name.
 : > "$work/$area/running"
-reject --service
+reject
+grep -Fq 'Run this again with --service' "$work/denied"
 test ! -s "$work/$area/running"
+run_install --service
+test -s "$work/$area/running"
 
 # Uninstalling stops what runs, removes only what the installer added and
 # finds nothing the second time.
@@ -380,12 +395,9 @@ test -s "$oldconf"
 grep -Fq "Left $oldconf in place" "$work/output"
 linger=yes
 
-if [ -n "${WAAKR_TEST_SYSTEM_IMAGE:-}" ]; then
-    docker run --rm --network none --pull=never --entrypoint /bin/bash \
-        --mount "type=bind,source=$work/release,target=/fixture,readonly" \
-        --mount "type=bind,source=$work/install.sh,target=/install.sh,readonly" \
-        --mount "type=bind,source=$PWD/tests/system.sh,target=/test-system.sh,readonly" \
-        "$WAAKR_TEST_SYSTEM_IMAGE" /test-system.sh
+if [ -n "$system" ]; then
+    if ! wait "$system"; then cat "$work/system" >&2; exit 1; fi
+    tail -n 1 "$work/system"
 fi
 
 if [ -n "${WAAKR_TEST_JOURNAL:-}" ]; then sudo CI=true bash "$PWD/tests/journal.sh" "$work"; fi
