@@ -7,7 +7,7 @@ A small program that tells [Waakr](https://waakr.com) how a Linux server is doin
 
 It is one file without dependencies, for amd64 and arm64. It opens no port, runs no commands for Waakr and does not run as root. You need a Waakr account to use it.
 
-> The first release from this repository is on its way. Until then the commands below do not work yet.
+> `https://waakr.com/install.sh` is on its way. Until then use `https://github.com/kobalt-digital/waakr-machine-agent/releases/latest/download/install.sh` in the commands below. It is the same file.
 
 ## Installation
 

@@ -2,7 +2,7 @@
 
 This file records releases of the Waakr machine agent.
 
-## Unreleased
+## v1.17.0
 
 * **A repository of its own.** The agent no longer shares its code and version with the Laravel Agent. Servers with v1.16.0 find new releases here by themselves.
 * **A shorter installer.** It says what it does before it does it, needs no PHP and stops before it changes anything when the machine key is missing.
