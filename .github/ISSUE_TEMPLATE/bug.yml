@@ -20,6 +20,6 @@ body:
     id: versions
     attributes:
       label: Agent version, distribution and processor
-      placeholder: 1.17.0, Ubuntu 24.04, amd64
+      placeholder: 1.17.1, Ubuntu 24.04, amd64
     validations:
       required: true

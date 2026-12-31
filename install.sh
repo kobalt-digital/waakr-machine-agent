@@ -26,7 +26,7 @@
 #   --cron-live    let cron keep the agent running, for hosts without services
 #   --cron         let cron start it once a minute, without live readings
 #   --rotate-key   replace the machine key with the one in WAAKR_KEY
-#   --skip PARTS   never send these: processes, packages, killed_processes, live
+#   --skip PARTS   never send these: processes, packages, killed_processes, live, services
 #   --no-updates   do not look for a new version every day
 #   --url URL      report to another Waakr than https://ping.waakr.com
 #   --key KEY      the machine key. Everyone on the machine can read it in the
@@ -63,7 +63,7 @@ while [ $# -gt 0 ]; do
         --cron) SCHEDULER=cron; shift ;;
         --rotate-key) ROTATE=1; shift ;;
         --skip)
-            [[ "${2:-}" == *[a-z]* ]] || fail "--skip needs one or more parts: processes, packages, killed_processes, live."
+            [[ "${2:-}" == *[a-z]* ]] || fail "--skip needs one or more parts: processes, packages, killed_processes, live, services."
             SKIP="${SKIP:+$SKIP,}$2"
             shift 2 ;;
         --no-updates) UPDATES_OFF=off; shift ;;

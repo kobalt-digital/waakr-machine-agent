@@ -91,6 +91,7 @@ func collect(ctx context.Context, c Config, state State, now time.Time) collecti
 	body["connectivity"] = get[*gap](state, "unreachable")
 	body["processes"] = nil
 	body["oom_kill_events"] = []OOM{}
+	body["services"] = nil
 	sig := signals("/proc", base, system)
 	body["signals"] = sig
 	mem, _ := sig["memory"].(map[string]int64)
@@ -121,6 +122,9 @@ func collect(ctx context.Context, c Config, state State, now time.Time) collecti
 		from := get[int64](state, "killed_from")
 		events := oom(filepath.Join(filepath.Dir(c.File), "oom-kills.jsonl"), now)
 		body["oom_kill_events"] = slices.DeleteFunc(events, func(e OOM) bool { return e.At <= from })
+	}
+	if found := services(ctx, c, "/", systemctl); found != nil {
+		body["services"] = found
 	}
 	facts := host(ctx, state, osInfo, up)
 	if c.skips(SkipPackages) {

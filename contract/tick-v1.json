@@ -117,6 +117,20 @@
             "rss_bytes": 102400
         }
     ],
+    "services": [
+        {
+            "unit": "nginx",
+            "active_state": "active",
+            "sub_state": "running",
+            "since": 1797844298
+        },
+        {
+            "unit": "postgresql@17-main",
+            "active_state": "failed",
+            "sub_state": "failed",
+            "since": 1797847860
+        }
+    ],
     "connectivity": {
         "unreachable_since": "2026-12-21T10:08:00Z",
         "unreachable_until": "2026-12-21T10:10:00Z",

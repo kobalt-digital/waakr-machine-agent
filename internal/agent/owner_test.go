@@ -46,7 +46,7 @@ func TestSkippedPartsAreNotSent(t *testing.T) {
 	state.set("processes", Snapshot{TakenAt: 1})
 	nothing := report(state, parts...)
 	host := nothing["host"].(map[string]any)
-	if nothing["processes"] != nil || len(nothing["oom_kill_events"].([]any)) != 0 || nothing["live_capable"] != false ||
+	if nothing["processes"] != nil || nothing["services"] != nil || len(nothing["oom_kill_events"].([]any)) != 0 || nothing["live_capable"] != false ||
 		host["package_changes"] != nil || host["update_packages"] != nil || host["reboot_packages"] != nil {
 		t.Fatal("a skipped part is in the report", nothing)
 	}

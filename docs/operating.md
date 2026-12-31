@@ -88,6 +88,7 @@ Name the parts you do not want to send in `skip`. The agent reads it within a mi
 | `processes` | Which accounts have processes, their names and what they use. Three things are still sent: the account the agent runs as, who ran `apt` (part of `packages`) and a process the kernel killed (part of `killed_processes`) | Which site or program keeps the server busy |
 | `packages` | The names of waiting updates and of packages that ask for a reboot, and what was installed, updated or removed | The Update history. How many updates wait is still sent |
 | `killed_processes` | Which processes the kernel killed for lack of memory | Which program ran out of memory. How many is still sent |
+| `services` | Whether nginx, PHP-FPM, the database and other well known services run | A warning when one of them stops |
 | `live` | The readings of every second. The lowest, highest and average of each minute are still sent, with the time of the highest | The live graph |
 
 * Check with `doctor` that it says "Left out" with the right parts. A part the agent does not know is an error, and it then sends nothing at all. A setting it does not know, such as `skips`, changes nothing, and `doctor` lists it under "Unknown settings".

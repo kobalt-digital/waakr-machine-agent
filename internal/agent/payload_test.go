@@ -65,6 +65,7 @@ func TestReportHasExactlyTheDocumentedKeys(t *testing.T) {
 		"package_changes": {Change{}, at("host", "package_changes", 0)},
 		"oom_kill_events": {OOM{}, at("oom_kill_events", 0)},
 		"connectivity":    {gap{}, at("connectivity")},
+		"services":        {Service{}, at("services", 0)},
 		"machine_summary": {Statistic{}, at("machine_summary", "ram")},
 	} {
 		same(name, fields(pair[0]), keys(pair[1]))

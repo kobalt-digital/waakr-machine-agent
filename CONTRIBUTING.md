@@ -10,7 +10,7 @@ go test -race ./...
 bash tests/install.sh
 ```
 
-`tests/install.sh` installs in temporary folders with a test key and a pretend service manager. It changes nothing on your machine. Set `WAAKR_TEST_SYSTEM_IMAGE` to a local Debian image with Go to test an installation as root in a container without network. `WAAKR_TEST_JOURNAL=1` does change the machine it runs on, so only use it on one you can throw away.
+`tests/install.sh` installs in temporary folders with a test key and a pretend service manager. It changes nothing on your machine. Set `WAAKR_TEST_SYSTEM_IMAGE` to a local Debian image with Go to test an installation as root in a container without network. `WAAKR_TEST_SERVICES=nginx=active` asks the systemd of the machine it runs on whether those services have that state. `WAAKR_TEST_JOURNAL=1` does change the machine it runs on, so only use it on one you can throw away.
 
 * Every pull request is also checked for known vulnerabilities, secrets, and mistakes in the shell scripts and workflows ([security.yml](.github/workflows/security.yml)).
 * Add a test for a change in behaviour, and a line to [CHANGELOG.md](CHANGELOG.md) when someone who runs the agent notices it.

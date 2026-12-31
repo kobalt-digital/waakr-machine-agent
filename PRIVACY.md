@@ -6,8 +6,9 @@ What the Waakr machine agent reads, sends and keeps, and how you stop it. This p
 
 * The agent sends numbers about your server once a minute, with some names: of the server, accounts, programs, packages and the folders of disks.
 * It never sends the contents of your files, databases or logs, environment variables, passwords or keys, except its own machine key to prove which server it is.
+* It names only well known services, such as nginx or MySQL. The name of a service you made yourself stays on the server.
 * It reads command lines to find the name of a script, a PHP-FPM pool or an Artisan command. It does not send the rest of them.
-* You can leave out the processes, packages, killed processes and live readings, [before the first report too](docs/operating.md#leaving-parts-out). That stops new data. What Waakr already has stays for [the periods below](#what-waakr-keeps).
+* You can leave out the processes, packages, killed processes, services and live readings, [before the first report too](docs/operating.md#leaving-parts-out). That stops new data. What Waakr already has stays for [the periods below](#what-waakr-keeps).
 
 The names can say something about people. An account can be called `anna`, a script `invoice-for-anna.py`. Look at the last column of each table for the fields where that can happen.
 
@@ -68,6 +69,14 @@ Everything goes over HTTPS with at least TLS 1.2. Every report and every request
 
 At most the 14 busiest accounts are named, and those someone follows in Waakr. [What a minute report contains](docs/payload.md) describes every field in detail.
 
+### Services
+
+| Field | Type | Why | Read from | Can be left out | Can say something about people |
+| --- | --- | --- | --- | --- | --- |
+| `services` | name, whether it runs, and since when | To warn when a web server, database or another well known service stops | systemd (`systemctl show`) | `services` | only the name you gave a PostgreSQL cluster, such as `main` in `postgresql@17-main` |
+
+The names come from [a fixed list in the code](internal/agent/services.go). [What a minute report contains](docs/payload.md#services) says which kinds. An installation without root does not send this.
+
 ## What stays on your server
 
 | File | What is in it |
@@ -96,7 +105,7 @@ Kobalt Digital in the Netherlands runs Waakr. The data is on servers in Germany.
 | The list of alerts that were sent | 60 days |
 | The activity history. It can name accounts and programs, and has the title of each alert and the email addresses or channels it went to | 1 year |
 | Proof that a report arrived, with the names you follow | 1 day |
-| The newest facts, such as the system, the kernel and the number of waiting updates | Until a new report replaces them |
+| The newest facts, such as the system, the kernel, the number of waiting updates and which services run | Until a new report replaces them |
 | Earlier versions of the system and kernel | As long as your organisation uses Waakr |
 | The hostname, the machine id, the address the server reports from, the names of all accounts that were ever in a report, and what you follow | As long as your organisation uses Waakr |
 | Findings and Incidents, which can name processes and accounts | As long as your organisation uses Waakr |
