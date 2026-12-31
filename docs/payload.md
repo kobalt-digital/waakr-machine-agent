@@ -22,9 +22,10 @@ The agent sends one JSON report a minute to `https://ping.waakr.com/api/machine/
 | `host` | object | Uptime, reboots, updates and package changes, see [`host`](#host) |
 | `processes` | object or null | Processes per account, see [`processes`](#processes) |
 | `oom_kill_events` | array | Processes the kernel killed for lack of memory in the last 24 hours, at most 100: `at` (microseconds since 1970), `pid`, `process` (its name), `scope` (`host` or `cgroup`), `uid` and `rss_bytes`. Always empty in `user` mode |
+| `services` | array or null | Whether the well known services of the machine run, see [`services`](#services). `null` in `user` mode, without systemd, and when systemd gave no answer |
 | `connectivity` | object or null | How long earlier reports did not get through: `unreachable_since`, `unreachable_until`, `failed_attempts` and `last_error`, a fixed word such as `dns` or `timeout`. `null` when the last one got through |
 
-The owner of the server can [leave parts out](operating.md#leaving-parts-out). Then `processes`, `host.package_changes`, `host.update_packages` and `host.reboot_packages` are `null`, `oom_kill_events` is empty and `live_capable` is `false`.
+The owner of the server can [leave parts out](operating.md#leaving-parts-out). Then `processes`, `services`, `host.package_changes`, `host.update_packages` and `host.reboot_packages` are `null`, `oom_kill_events` is empty and `live_capable` is `false`.
 
 ## `signals`
 
@@ -50,6 +51,23 @@ A reading the machine does not offer is left out.
 | `users[].names[]` | array | The four busiest process groups of that user, and those chosen in Waakr, at most 32: `name`, `count`, `cpu_seconds` and `rss_bytes` |
 
 A `name` is the short name the kernel gives a process, or one of `php-fpm: {pool}`, `php-fpm: master`, `php artisan {command}`, `node {script}` and `python {script}`. The agent reads the command line to make those five. Of a script it sends the file name without the folder it is in, and of Artisan the word after `artisan`. When Node or Python runs a folder as a program, that is the name of the folder. Of a name a program gave itself, such as `npm run build`, it sends only the first word. When that starts with a folder, the name is `unknown`. It sends no options, no values of options, no other arguments, no inline code and no environment. After an option of Node or Python it does not know, the name stays `node` or `python`, because the next word can be the value of that option.
+
+## `services`
+
+At most 50 systemd services, by name. The agent asks systemd once a minute, with `systemctl show`, and waits at most three seconds for the answer.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `services[].unit` | string | The name systemd gives the service, without `.service`: `nginx`, `php8.4-fpm`, `postgresql@17-main` |
+| `services[].active_state` | string | `active`, `reloading`, `activating`, `inactive`, `failed` or `deactivating` |
+| `services[].sub_state` | string | What systemd says in more detail, such as `running`, `dead` or `auto-restart` |
+| `services[].since` | integer or null | Since when it is in this state, in seconds since 1970. `null` when it was never started since boot |
+
+Only services from [a fixed list](../internal/agent/services.go) are named: web servers, PHP-FPM per version, databases, caches, search, queues, Supervisor, Docker, mail, SSH, cron, Fail2ban and CrowdSec. The agent never sends the name of any other unit, so not that of a service you made yourself either.
+
+* A service that is not installed, or that is masked, is not in the list.
+* Of PostgreSQL and Postfix on Debian and Ubuntu the list has the instances, such as `postgresql@17-main`. The unit that only starts them always says `active`.
+* SSH is left out when systemd starts it at the first connection (`ssh.socket`), because then it is normal that it does not run.
 
 ## `host`
 

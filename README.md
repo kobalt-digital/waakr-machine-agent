@@ -56,6 +56,7 @@ Once a minute, to `https://ping.waakr.com`:
 * **Maintenance:** uptime, whether a reboot is needed, which updates wait, and which packages were installed, updated or removed, when and by which account.
 * **Processes per account:** how many, and their processor time and memory. Only for the busiest accounts, at most 14, and those someone follows in Waakr.
 * **Processes the kernel killed** for lack of memory in the last 24 hours, by name.
+* **Well known services:** whether nginx, PHP-FPM, MySQL, PostgreSQL, Redis and the like run. The name of a service you made yourself is never sent.
 
 When live readings are on for the server, the agent also keeps a connection open to `https://live.waakr.com`. It sends one reading a second there, only while someone has the graph open, and starts with those of the last five minutes.
 
@@ -72,7 +73,7 @@ Some of this can say something about you or your customers:
 * A list of all accounts on your server.
 * The rest of a command line: options, their values, folders and code. The agent reads the command line on the server to find the names above. When it cannot tell a script from the value of an option, it sends only the name of the program.
 
-You can leave out the processes, the package names, the killed processes and the live readings, before the first report too: see [leaving parts out](docs/operating.md#leaving-parts-out).
+You can leave out the processes, the package names, the killed processes, the services and the live readings, before the first report too: see [leaving parts out](docs/operating.md#leaving-parts-out).
 
 [PRIVACY.md](PRIVACY.md) says for every field why it is sent, where it comes from and how long Waakr keeps it. [What a minute report contains](docs/payload.md) lists every key, with an example.
 

@@ -35,9 +35,10 @@ const (
 	SkipPackages  = "packages"
 	SkipKilled    = "killed_processes"
 	SkipLive      = "live"
+	SkipServices  = "services"
 )
 
-var parts = []string{SkipProcesses, SkipPackages, SkipKilled, SkipLive}
+var parts = []string{SkipProcesses, SkipPackages, SkipKilled, SkipLive, SkipServices}
 
 func (c Config) skips(part string) bool { return slices.Contains(c.Skip, part) }
 
